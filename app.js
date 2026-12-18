@@ -1208,10 +1208,11 @@
     } catch (e) {}
   }
 
-  function subscribeCommunityPosts() {
+  async function subscribeCommunityPosts() {
     state.posts = loadLocalPosts();
     if (!firestoreDb) {
       state.postsMode = "local";
+      state.firestoreError = "no-firestore-sdk";
       if (state.activeView === "dashboard") renderDashboard();
       return;
     }
@@ -1219,16 +1220,33 @@
       postsUnsubscribe();
       postsUnsubscribe = null;
     }
+    try {
+      await firestoreDb.collection("posts").limit(1).get({ source: "server" });
+    } catch (err) {
+      state.postsMode = "local";
+      state.firestoreError = (err && (err.code || err.message)) || "unavailable";
+      if (state.activeView === "dashboard") renderDashboard();
+      return;
+    }
+
     postsUnsubscribe = firestoreDb.collection("posts")
       .orderBy("createdAtMs", "desc")
       .onSnapshot(
+        { includeMetadataChanges: true },
         (snap) => {
+          if (snap.metadata && snap.metadata.fromCache && snap.empty) {
+            return;
+          }
           state.postsMode = "firestore";
           state.firestoreError = "";
           if (snap.empty && !subscribeCommunityPosts._seeded) {
             subscribeCommunityPosts._seeded = true;
-            DEFAULT_COMMUNITY_POSTS.forEach((p) => {
-              firestoreDb.collection("posts").doc(p.id).set(p).catch(() => {});
+            Promise.all(
+              DEFAULT_COMMUNITY_POSTS.map((p) => firestoreDb.collection("posts").doc(p.id).set(p))
+            ).catch((err) => {
+              state.postsMode = "local";
+              state.firestoreError = (err && err.code) || "permission-denied";
+              if (state.activeView === "dashboard") renderDashboard();
             });
             return;
           }
@@ -1415,12 +1433,18 @@
     state.posts = [newPost, ...state.posts];
     saveLocalPosts(state.posts);
     renderDashboard();
-    showToast("Post published to the community feed!");
 
     if (firestoreDb && state.postsMode === "firestore") {
       try {
         await firestoreDb.collection("posts").doc(newPost.id).set(newPost);
-      } catch (e) {}
+        showToast("Post published live to all users!");
+      } catch (err) {
+        state.firestoreError = (err && err.code) || "write-failed";
+        showToast("Saved locally only — Firestore write failed: " + state.firestoreError);
+        renderDashboard();
+      }
+    } else {
+      showToast("Saved in this browser only (create Firestore DB to sync across devices).");
     }
   }
 
@@ -1445,7 +1469,9 @@
         await firestoreDb.collection("posts").doc(postId).update({
           [field]: exists ? fv.arrayRemove(user.uid) : fv.arrayUnion(user.uid)
         });
-      } catch (e) {}
+      } catch (err) {
+        showToast("Reaction not synced to cloud: " + ((err && err.code) || "error"));
+      }
     }
   }
 
@@ -1468,14 +1494,18 @@
     state.openComments[postId] = true;
     saveLocalPosts(state.posts);
     renderDashboard();
-    showToast("Reply posted!");
 
     if (firestoreDb && state.postsMode === "firestore") {
       try {
         await firestoreDb.collection("posts").doc(postId).update({
           comments: firebase.firestore.FieldValue.arrayUnion(comment)
         });
-      } catch (e) {}
+        showToast("Reply posted live!");
+      } catch (err) {
+        showToast("Reply saved locally only: " + ((err && err.code) || "error"));
+      }
+    } else {
+      showToast("Reply saved locally (enable Firestore to share with other users).");
     }
   }
 
@@ -1492,7 +1522,9 @@
     if (firestoreDb && state.postsMode === "firestore") {
       try {
         await firestoreDb.collection("posts").doc(postId).delete();
-      } catch (e) {}
+      } catch (err) {
+        showToast("Delete failed in Firestore: " + ((err && err.code) || "error"));
+      }
     }
   }
 
@@ -1663,6 +1695,7 @@
                 <span class="post-author-name">${escapeHtml(post.authorName || "Member")}</span>
                 <span class="post-author-handle">${escapeHtml(handle)}</span>
                 <span class="post-time">· ${formatRelativeTime(post.createdAtMs)}</span>
+                ${state.dashTab === "saved" && !isMine ? `<span class="thread-pill" style="margin-top:0;">Saved from ${escapeHtml(post.authorName || "Member")}</span>` : ""}
               </div>
               ${isMine ? `<button type="button" class="btn btn-ghost btn-sm" data-delete-post="${escapeHtml(post.id)}" style="padding:4px 8px; font-size:12px; color:var(--rose-600);">Delete</button>` : ""}
             </div>
@@ -1741,8 +1774,22 @@
                 <h2 style="font-size:20px;">${meta.title}</h2>
                 <p style="font-size:13px; color:var(--ink-secondary);">${meta.desc}</p>
               </div>
-              <span class="cc-live-badge">${state.postsMode === "firestore" ? "● FIRESTORE LIVE" : "● SHARED PREVIEW"}</span>
+              <div style="display:flex; align-items:center; gap:8px;">
+                <button type="button" class="btn btn-secondary btn-sm" id="dashRefreshBtn" title="Refresh feed from Firestore">↻ Sync</button>
+                <span class="cc-live-badge" style="${state.postsMode === "firestore" ? "" : "background:var(--amber-50); color:var(--amber-600); border-color:transparent;"}">
+                  ${state.postsMode === "firestore" ? "● FIRESTORE LIVE" : "● LOCAL ONLY"}
+                </span>
+              </div>
             </div>
+
+            ${state.postsMode !== "firestore" ? `
+              <div style="padding:12px 20px; background:var(--amber-50); border-bottom:1px solid var(--border-light); font-size:13px; display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+                <span style="color:var(--ink-primary);">
+                  <strong>Multi-device sync is paused:</strong> Enable Cloud Firestore in project <span class="mono">chat-ledger-21b02</span> so all Google users see each other's posts, likes, comments &amp; saves.
+                </span>
+                <button type="button" class="btn btn-secondary btn-sm" id="dashBannerFixBtn">Setup Steps →</button>
+              </div>
+            ` : ""}
 
             ${state.dashTab !== "profile" ? `
               <div class="dash-search-bar">
@@ -1910,15 +1957,20 @@
     if (profOut) profOut.addEventListener("click", handleSignOut);
 
     const fsHelp = document.getElementById("firestoreHelpBtn");
-    if (fsHelp) {
-      fsHelp.addEventListener("click", () => {
-        openInfoModal(`
-          <span class="section-kicker">Firebase Firestore · chat-ledger-21b02</span>
-          <h3 style="font-size:22px; margin-bottom:10px;">Enable Real-Time Multi-User Posts</h3>
-          <p style="font-size:14px; color:var(--ink-secondary); margin-bottom:12px;">
-            In Firebase Console for <strong>chat-ledger-21b02</strong>, create a <strong>Firestore Database</strong> and set these rules so signed-in Google users can share posts, likes, comments, and saves:
-          </p>
-          <pre class="code-pre" style="border-radius:12px; font-size:12px;">rules_version = '2';
+    const fsBannerHelp = document.getElementById("dashBannerFixBtn");
+    const openFirestoreGuide = () => {
+      openInfoModal(`
+        <span class="section-kicker">Firebase Firestore · chat-ledger-21b02</span>
+        <h3 style="font-size:22px; margin-bottom:10px;">Enable Real-Time Multi-User Posts</h3>
+        <p style="font-size:14px; color:var(--ink-secondary); margin-bottom:10px;">
+          Right now Firebase returned: <strong class="mono">${escapeHtml(state.firestoreError || "database not created")}</strong>.
+          Do these 2 steps once in Firebase Console for <strong>chat-ledger-21b02</strong>:
+        </p>
+        <ol style="font-size:13.5px; color:var(--ink-secondary); padding-left:20px; margin:0 0 12px; line-height:1.6;">
+          <li>Go to <strong>Build → Firestore Database → Create database</strong> (choose Standard edition, any region, <strong>Start in test mode</strong>).</li>
+          <li>In the <strong>Rules</strong> tab, publish these rules so all signed-in Google accounts can see each other's posts, likes, comments &amp; saves:</li>
+        </ol>
+        <pre class="code-pre" style="border-radius:12px; font-size:12px;">rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     match /posts/{postId} {
@@ -1926,7 +1978,16 @@ service cloud.firestore {
     }
   }
 }</pre>
-        `);
+      `);
+    };
+    if (fsHelp) fsHelp.addEventListener("click", openFirestoreGuide);
+    if (fsBannerHelp) fsBannerHelp.addEventListener("click", openFirestoreGuide);
+
+    const refreshBtn = document.getElementById("dashRefreshBtn");
+    if (refreshBtn) {
+      refreshBtn.addEventListener("click", () => {
+        subscribeCommunityPosts();
+        showToast("Checking Cloud Firestore sync...");
       });
     }
   }
