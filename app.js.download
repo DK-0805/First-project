@@ -1,0 +1,1215 @@
+/* ==========================================================================
+   ChatLedger — Interactive Workspace, Simulators, Pricing & Free Tools
+   ========================================================================== */
+
+(function () {
+  const D = window.CHATLEDGER_DATA;
+
+  const state = {
+    ccTab: "inbox",
+    activeThreadId: D.inboxThreads[0].id,
+    threads: JSON.parse(JSON.stringify(D.inboxThreads)),
+    deals: JSON.parse(JSON.stringify(D.pipelineDeals)),
+    heroQuoteSent: false,
+    heroBroadcastSent: false,
+
+    activeIndustry: "all",
+    compareMode: "after",
+    activeModule: "inbox",
+
+    erpStage: "quote",
+    erpDispatched: false,
+
+    intCategory: "all",
+
+    billing: "annual",
+    currency: "INR",
+    recNeed: "erp",
+    recSeats: 6,
+    compareTableOpen: false,
+
+    otpLang: "curl",
+    activeTool: "link",
+    toolLinkPhone: "919773077274",
+    toolLinkMsg: "Hi! I want a quote for bulk wholesale pricing.",
+    roiLeads: 400,
+    roiAov: 2400,
+    roiConv: 12,
+    rateMkt: 2000,
+    rateUtil: 3500,
+    rateSvc: 900,
+
+    authMode: "signup",
+    authLang: "en",
+    demoSlot: "11:00 AM IST"
+  };
+
+  function showToast(msg) {
+    const el = document.getElementById("toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => el.classList.remove("show"), 3200);
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function paintRangeTrack(inputEl, accentColor) {
+    if (!inputEl) return;
+    const min = Number(inputEl.min || 0);
+    const max = Number(inputEl.max || 100);
+    const val = Number(inputEl.value || 0);
+    const pct = max > min ? ((val - min) / (max - min)) * 100 : 0;
+    const fill = accentColor || "var(--emerald-600)";
+    inputEl.style.background = `linear-gradient(to right, ${fill} 0%, ${fill} ${pct}%, var(--bg-subtle) ${pct}%, var(--bg-subtle) 100%)`;
+  }
+
+  /* ------------------------------------------------------------------------
+     0. Light / Dark Mode Theme Controller
+     ------------------------------------------------------------------------ */
+  function applyTheme(theme) {
+    if (theme === "dark") {
+      document.documentElement.setAttribute("data-theme", "dark");
+    } else {
+      document.documentElement.removeAttribute("data-theme");
+    }
+    const sun = document.getElementById("themeIconSun");
+    const moon = document.getElementById("themeIconMoon");
+    const btn = document.getElementById("themeToggleBtn");
+    if (sun && moon) {
+      sun.style.display = theme === "dark" ? "block" : "none";
+      moon.style.display = theme === "dark" ? "none" : "block";
+    }
+    if (btn) {
+      btn.setAttribute("aria-label", theme === "dark" ? "Switch to light mode" : "Switch to dark mode");
+      btn.setAttribute("title", theme === "dark" ? "Switch to light mode" : "Switch to dark mode");
+    }
+  }
+
+  (function initTheme() {
+    let current = document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
+    applyTheme(current);
+    const toggleBtn = document.getElementById("themeToggleBtn");
+    if (toggleBtn) {
+      toggleBtn.addEventListener("click", () => {
+        current = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+        try { localStorage.setItem("chatledger-theme", current); } catch (e) {}
+        applyTheme(current);
+        showToast(current === "dark" ? "Dark mode enabled" : "Light mode enabled");
+      });
+    }
+  })();
+
+  /* ------------------------------------------------------------------------
+     1. Hero Interactive Command Center
+     ------------------------------------------------------------------------ */
+  function renderCommandCenter() {
+    const body = document.getElementById("ccBody");
+    document.querySelectorAll("[data-cc-tab]").forEach((btn) => {
+      const active = btn.dataset.ccTab === state.ccTab;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", String(active));
+    });
+
+    if (state.ccTab === "inbox") {
+      const thread = state.threads.find((t) => t.id === state.activeThreadId) || state.threads[0];
+      body.innerHTML = `
+        <div class="inbox-split">
+          <div class="inbox-list">
+            ${state.threads.map((t) => `
+              <button type="button" class="inbox-thread-btn ${t.id === thread.id ? "active" : ""}" data-thread-id="${t.id}">
+                <div class="thread-top">
+                  <span class="thread-name">${escapeHtml(t.name)}</span>
+                  <span class="thread-time">${escapeHtml(t.time)}</span>
+                </div>
+                <div class="thread-preview">${escapeHtml(t.messages[t.messages.length - 1].text)}</div>
+                <span class="thread-pill">${escapeHtml(t.stage)}</span>
+              </button>
+            `).join("")}
+          </div>
+          <div class="inbox-chat">
+            <div class="chat-header">
+              <div>
+                <div style="font-size:14px; font-weight:700;">${escapeHtml(thread.name)} · <span style="font-weight:500; color:var(--ink-secondary);">${escapeHtml(thread.company)}</span></div>
+                <div style="font-size:11.5px; color:var(--ink-muted);">Assigned: ${escapeHtml(thread.assigned)}</div>
+              </div>
+              <span class="chat-sla">⏱ ${escapeHtml(thread.sla)}</span>
+            </div>
+            <div class="chat-messages" id="heroChatMsgs">
+              ${thread.messages.map((m) => `
+                <div class="msg-bubble ${m.from === "in" ? "msg-in" : "msg-out"}">
+                  ${escapeHtml(m.text)}
+                  <span class="msg-meta">${escapeHtml(m.time)}</span>
+                </div>
+              `).join("")}
+            </div>
+            <div class="chat-composer">
+              <div class="quick-replies">
+                <button type="button" class="quick-chip" data-quick-reply="Sent Quote #QT-2048 PDF + UPI Pay Link ✓">⚡ Send PDF Quote</button>
+                <button type="button" class="quick-chip" data-quick-reply="Stock reserved! Delivery in 48h via BlueDart.">📦 Confirm Stock</button>
+                <button type="button" class="quick-chip" data-quick-reply="Transferred to Senior Account Desk.">↪ Transfer</button>
+              </div>
+              <form class="composer-row" id="heroReplyForm">
+                <input type="text" class="composer-input" id="heroReplyInput" placeholder="Reply via Official Meta API..." />
+                <button type="submit" class="btn btn-primary btn-sm">Send</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      `;
+
+      const msgBox = document.getElementById("heroChatMsgs");
+      if (msgBox) msgBox.scrollTop = msgBox.scrollHeight;
+
+      body.querySelectorAll("[data-thread-id]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.activeThreadId = btn.dataset.threadId;
+          renderCommandCenter();
+        });
+      });
+
+      const sendHeroReply = (text) => {
+        if (!text.trim()) return;
+        thread.messages.push({ from: "out", text: text.trim(), time: "Just now ✓✓" });
+        thread.time = "Now";
+        renderCommandCenter();
+      };
+
+      body.querySelectorAll("[data-quick-reply]").forEach((chip) => {
+        chip.addEventListener("click", () => sendHeroReply(chip.dataset.quickReply));
+      });
+
+      const form = document.getElementById("heroReplyForm");
+      if (form) {
+        form.addEventListener("submit", (e) => {
+          e.preventDefault();
+          const input = document.getElementById("heroReplyInput");
+          sendHeroReply(input.value);
+        });
+      }
+      return;
+    }
+
+    if (state.ccTab === "pipeline") {
+      const stages = ["New Lead", "Quote Sent", "Won"];
+      body.innerHTML = `
+        <div class="cc-panel-pad">
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <div>
+              <strong style="font-size:15px;">B2B Wholesale Pipeline</strong>
+              <span style="font-size:12.5px; color:var(--ink-muted); margin-left:8px;">Click any deal to advance stage</span>
+            </div>
+            <span class="thread-pill">4 Active Deals · ₹4.2L</span>
+          </div>
+          <div class="mini-kanban">
+            ${stages.map((stage) => {
+              const items = state.deals.filter((d) => d.stage === stage);
+              return `
+                <div class="kanban-col">
+                  <div class="kanban-col-head">
+                    <span>${stage}</span>
+                    <span>${items.length}</span>
+                  </div>
+                  ${items.map((d) => `
+                    <div class="deal-card">
+                      <div class="deal-title">${escapeHtml(d.title)}</div>
+                      <div class="deal-val">${escapeHtml(d.value)}</div>
+                      <div style="font-size:11px; color:var(--ink-muted); margin-top:2px;">Owner: ${escapeHtml(d.owner)}</div>
+                      <button type="button" class="deal-move-btn" data-advance-deal="${d.id}">
+                        ${stage === "Won" ? "↺ Reopen Lead" : "Advance Stage →"}
+                      </button>
+                    </div>
+                  `).join("")}
+                </div>
+              `;
+            }).join("")}
+          </div>
+        </div>
+      `;
+
+      body.querySelectorAll("[data-advance-deal]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const deal = state.deals.find((d) => d.id === btn.dataset.advanceDeal);
+          if (!deal) return;
+          deal.stage = deal.stage === "New Lead" ? "Quote Sent" : deal.stage === "Quote Sent" ? "Won" : "New Lead";
+          renderCommandCenter();
+        });
+      });
+      return;
+    }
+
+    if (state.ccTab === "quote") {
+      body.innerHTML = `
+        <div class="cc-panel-pad">
+          <div class="quote-preview-card">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <div>
+                <strong style="font-size:16px;">Quotation #QT-2048</strong>
+                <div style="font-size:12.5px; color:var(--ink-muted);">To: Apex Industrial Co. (Pune)</div>
+              </div>
+              <span class="doc-status">${state.heroQuoteSent ? "Delivered on WhatsApp ✓✓" : "Draft · Ready to Send"}</span>
+            </div>
+            <table class="quote-table">
+              <thead><tr><th>SKU / Item</th><th>Qty</th><th>Tax</th><th style="text-align:right;">Amount</th></tr></thead>
+              <tbody>
+                <tr><td>Brass Pressure Valve (PV40)</td><td>25</td><td>18% GST</td><td style="text-align:right;">₹30,000</td></tr>
+                <tr><td>GST (IGST 18%) + Insured Courier</td><td>1</td><td>—</td><td style="text-align:right;">₹5,400</td></tr>
+              </tbody>
+            </table>
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <strong class="mono" style="font-size:18px;">Total: ₹35,400</strong>
+              <button type="button" class="btn btn-primary btn-sm" id="heroSendQuoteBtn">
+                ${state.heroQuoteSent ? "Convert to Tax Invoice →" : "Send PDF Quote on WhatsApp ✓✓"}
+              </button>
+            </div>
+          </div>
+          <div style="font-size:12.5px; color:var(--ink-secondary); background:var(--bg-elevated); padding:10px 14px; border-radius:10px; border:1px solid var(--border-light);">
+            ✓ Auto-deducts reserved stock · Syncs to Customer Ledger &amp; Price List
+          </div>
+        </div>
+      `;
+      document.getElementById("heroSendQuoteBtn").addEventListener("click", () => {
+        state.heroQuoteSent = !state.heroQuoteSent;
+        showToast(state.heroQuoteSent ? "Quote #QT-2048 sent to Aarav Mehta on WhatsApp!" : "Reset quote preview to draft.");
+        renderCommandCenter();
+      });
+      return;
+    }
+
+    // Broadcast tab
+    body.innerHTML = `
+      <div class="cc-panel-pad">
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <div>
+            <strong style="font-size:15px;">Restock &amp; Pre-Order Broadcast</strong>
+            <div style="font-size:12px; color:var(--ink-muted);">Template: dealer_restock_v3 (Utility + CTA)</div>
+          </div>
+          <span class="cc-live-badge">${state.heroBroadcastSent ? "DISPATCHED" : "SCHEDULED"}</span>
+        </div>
+        <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:10px;">
+          <div class="kpi-tile"><strong>98.4%</strong><span>Delivered (4,211)</span></div>
+          <div class="kpi-tile"><strong>74.5%</strong><span>Read Rate</span></div>
+          <div class="kpi-tile"><strong>₹3.42L</strong><span>Attributed Orders</span></div>
+        </div>
+        <div style="background:var(--bg-elevated); border:1px solid var(--border-light); border-radius:12px; padding:14px; font-size:13px; color:var(--ink-secondary);">
+          "Hi {{1}}, Brass Valve PV40 stock is back in Pune warehouse. Tap below to lock dealer pricing before Friday."
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center;">
+          <span style="font-size:12px; color:var(--ink-muted);">Meta Cost: ₹0.12/msg · 0% Markup</span>
+          <button type="button" class="btn btn-primary btn-sm" id="heroCastBtn">
+            ${state.heroBroadcastSent ? "✓ Test Broadcast Sent" : "Run Test Broadcast"}
+          </button>
+        </div>
+      </div>
+    `;
+    document.getElementById("heroCastBtn").addEventListener("click", () => {
+      state.heroBroadcastSent = true;
+      showToast("Simulated Meta template broadcast to test segment.");
+      renderCommandCenter();
+    });
+  }
+
+  document.querySelectorAll("[data-cc-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.ccTab = btn.dataset.ccTab;
+      renderCommandCenter();
+    });
+  });
+
+  /* ------------------------------------------------------------------------
+     2. Industries + Before/After Chaos vs Command
+     ------------------------------------------------------------------------ */
+  function renderIndustriesAndCompare() {
+    const pillsWrap = document.getElementById("industryPills");
+    const highlight = document.getElementById("industryHighlight");
+    const activeInd = D.industries.find((i) => i.id === state.activeIndustry) || D.industries[0];
+    highlight.textContent = activeInd.highlight;
+
+    pillsWrap.innerHTML = D.industries.map((ind) => `
+      <button type="button" class="industry-pill ${ind.id === state.activeIndustry ? "active" : ""}" data-ind="${ind.id}">
+        ${escapeHtml(ind.label)}
+      </button>
+    `).join("");
+
+    pillsWrap.querySelectorAll("[data-ind]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.activeIndustry = btn.dataset.ind;
+        renderIndustriesAndCompare();
+      });
+    });
+
+    const cards = D.chaosVsCommand[state.compareMode];
+    const isAfter = state.compareMode === "after";
+    document.getElementById("compareCards").innerHTML = cards.map((c) => `
+      <div class="pillar-card">
+        <span class="pillar-badge ${isAfter ? "badge-command" : "badge-chaos"}">
+          ${isAfter ? "✓ With ChatLedger" : "✕ Without Platform"} · ${escapeHtml(c.badge)}
+        </span>
+        <h3 style="font-size:20px;">${escapeHtml(c.title)}</h3>
+        <ul class="pillar-list">
+          ${c.points.map((p) => `
+            <li>
+              <span style="color:${isAfter ? "var(--emerald-600)" : "var(--rose-600)"}; font-weight:700;">${isAfter ? "✓" : "•"}</span>
+              <span>${escapeHtml(p)}</span>
+            </li>
+          `).join("")}
+        </ul>
+      </div>
+    `).join("");
+  }
+
+  document.querySelectorAll("[data-compare]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.compareMode = btn.dataset.compare;
+      document.querySelectorAll("[data-compare]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderIndustriesAndCompare();
+    });
+  });
+
+  /* ------------------------------------------------------------------------
+     3. 8-Module Platform Explorer
+     ------------------------------------------------------------------------ */
+  function renderPlatformExplorer() {
+    const rail = document.getElementById("moduleRail");
+    const stage = document.getElementById("moduleStage");
+    const active = D.platformModules.find((m) => m.id === state.activeModule) || D.platformModules[0];
+
+    rail.innerHTML = D.platformModules.map((m) => `
+      <button type="button" class="module-btn ${m.id === active.id ? "active" : ""}" data-mod-id="${m.id}">
+        <span>${escapeHtml(m.name)}</span>
+        <span style="opacity:0.6;">→</span>
+      </button>
+    `).join("");
+
+    rail.querySelectorAll("[data-mod-id]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.activeModule = btn.dataset.modId;
+        renderPlatformExplorer();
+      });
+    });
+
+    stage.innerHTML = `
+      <div>
+        <span class="section-kicker">${escapeHtml(active.tag)}</span>
+        <h3 style="font-size:26px; margin-bottom:12px;">${escapeHtml(active.title)}</h3>
+        <p style="font-size:15px; color:var(--ink-secondary); line-height:1.65;">${escapeHtml(active.desc)}</p>
+        <div class="module-kpis">
+          ${active.kpis.map((k) => `
+            <div class="kpi-tile">
+              <strong>${escapeHtml(k.value)}</strong>
+              <span>${escapeHtml(k.label)}</span>
+            </div>
+          `).join("")}
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" data-open-auth="signup">Try ${escapeHtml(active.name)} Free →</button>
+      </div>
+      <div class="module-visual-box">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+          <strong style="font-size:14px;">${escapeHtml(active.previewTitle)}</strong>
+          <span class="cc-live-badge">SYNCED</span>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:10px;">
+          ${active.previewItems.map((item, idx) => `
+            <div class="module-preview-row">
+              <span class="mono" style="color:var(--indigo-600); font-weight:700;">0${idx + 1}</span>
+              <span style="color:var(--ink-primary); font-weight:500;">${escapeHtml(item)}</span>
+            </div>
+          `).join("")}
+        </div>
+      </div>
+    `;
+  }
+
+  /* ------------------------------------------------------------------------
+     4. Live Quote -> Order -> Tax Invoice ERP Simulator
+     ------------------------------------------------------------------------ */
+  function renderErpSimulator() {
+    const qtyInput = document.getElementById("erpQty");
+    const gstInput = document.getElementById("erpGst");
+    const custInput = document.getElementById("erpCustomer");
+
+    const qty = Math.max(1, Math.min(500, Number(qtyInput.value) || 25));
+    const gstRate = Number(gstInput.value) || 0;
+    const customer = custInput.value;
+
+    const unitPrice = 1200;
+    const subtotal = qty * unitPrice;
+    const tax = Math.round(subtotal * (gstRate / 100));
+    const total = subtotal + tax;
+
+    const metaByStage = {
+      quote: { docNo: "QT-2048", label: "QUOTATION", validity: "Valid for 14 days", ctaNote: "Approved quotes convert to Sales Orders in 1 click." },
+      order: { docNo: "SO-9921", label: "SALES ORDER", validity: "Stock Reserved · Dispatch 48h", ctaNote: "Warehouse stock locked and delivery challan ready." },
+      invoice: { docNo: "INV-4410", label: "TAX INVOICE", validity: "UPI / NEFT Payment Link Attached", ctaNote: "Syncs to AR/AP Ledger & Tally Connector." }
+    }[state.erpStage];
+
+    document.querySelectorAll("[data-erp-stage]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.erpStage === state.erpStage);
+    });
+
+    const fmt = (n) => "₹" + n.toLocaleString("en-IN");
+
+    document.getElementById("erpDocPreview").innerHTML = `
+      <div class="doc-header">
+        <div>
+          <span class="section-kicker" style="margin-bottom:4px;">${metaByStage.label} · #${metaByStage.docNo}</span>
+          <h3 style="font-size:20px;">${escapeHtml(customer.split("(")[0].trim())}</h3>
+          <div style="font-size:12.5px; color:var(--ink-muted);">${escapeHtml(customer)}</div>
+        </div>
+        <span class="doc-status">${state.erpDispatched ? "Sent on WhatsApp ✓✓" : escapeHtml(metaByStage.validity)}</span>
+      </div>
+
+      <table class="quote-table">
+        <thead>
+          <tr><th>Item Description</th><th>Qty</th><th>Unit</th><th style="text-align:right;">Line Total</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Brass Pressure Valve (SKU-PV40)</strong><br><span style="font-size:11.5px; color:var(--ink-muted);">HSN 8481 · Dealer Price List</span></td>
+            <td class="mono">${qty}</td>
+            <td class="mono">${fmt(unitPrice)}</td>
+            <td class="mono" style="text-align:right;">${fmt(subtotal)}</td>
+          </tr>
+          <tr>
+            <td colspan="3" style="color:var(--ink-secondary);">GST (${gstRate}%)</td>
+            <td class="mono" style="text-align:right;">${fmt(tax)}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="erp-total-box">
+        <div>
+          <div style="font-size:12px; color:var(--ink-muted);">Grand Total (INR)</div>
+          <strong class="mono" style="font-size:24px; color:var(--ink-primary);">${fmt(total)}</strong>
+        </div>
+        <div style="text-align:right; font-size:12.5px; color:var(--emerald-700); max-width:230px;">
+          ${escapeHtml(metaByStage.ctaNote)}
+        </div>
+      </div>
+    `;
+  }
+
+  document.querySelectorAll("[data-erp-stage]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.erpStage = btn.dataset.erpStage;
+      state.erpDispatched = false;
+      renderErpSimulator();
+    });
+  });
+
+  ["erpQty", "erpGst", "erpCustomer"].forEach((id) => {
+    document.getElementById(id).addEventListener("input", () => {
+      state.erpDispatched = false;
+      renderErpSimulator();
+    });
+  });
+
+  document.getElementById("erpDispatchBtn").addEventListener("click", () => {
+    state.erpDispatched = true;
+    renderErpSimulator();
+    showToast("PDF document + payment link delivered to customer WhatsApp!");
+  });
+
+  /* ------------------------------------------------------------------------
+     5. Integrations Directory
+     ------------------------------------------------------------------------ */
+  function renderIntegrations() {
+    const filtered = state.intCategory === "all"
+      ? D.integrations
+      : D.integrations.filter((i) => i.cat === state.intCategory);
+
+    document.getElementById("integrationsGrid").innerHTML = filtered.map((item) => `
+      <div class="int-card">
+        <div class="int-top">
+          <span class="int-icon mono">${escapeHtml(item.abbr)}</span>
+          <span class="int-tier">${escapeHtml(item.tier)}</span>
+        </div>
+        <h3 style="font-size:17px;">${escapeHtml(item.name)}</h3>
+        <p style="font-size:13.5px; color:var(--ink-secondary); line-height:1.55;">${escapeHtml(item.desc)}</p>
+      </div>
+    `).join("");
+  }
+
+  document.querySelectorAll("[data-int-cat]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.intCategory = btn.dataset.intCat;
+      document.querySelectorAll("[data-int-cat]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderIntegrations();
+    });
+  });
+
+  /* ------------------------------------------------------------------------
+     6. Pricing, Recommender & Comparison Table
+     ------------------------------------------------------------------------ */
+  function getRecommendedPlanId() {
+    if (state.recNeed === "whitelabel" || state.recSeats > 15) return "enterprise";
+    if (state.recNeed === "erp" || state.recNeed === "indiamart") return "business";
+    if (state.recNeed === "broadcast" || state.recSeats > 1) return "starter";
+    return "free";
+  }
+
+  function renderPricing() {
+    const recId = getRecommendedPlanId();
+    const recPlan = D.plans.find((p) => p.id === recId);
+    document.getElementById("recResultBadge").textContent = `Recommended: ${recPlan.name}`;
+    document.getElementById("recSeatsLabel").textContent = `${state.recSeats} ${state.recSeats === 1 ? "seat" : "seats"}`;
+
+    const isInr = state.currency === "INR";
+    const isAnnual = state.billing === "annual";
+    const extraSeatPrice = isInr ? "₹500/mo" : "$7/mo";
+
+    document.getElementById("pricingGrid").innerHTML = D.plans.map((p) => {
+      const priceVal = isInr
+        ? (isAnnual ? p.inrAnnual : p.inrMonthly)
+        : (isAnnual ? p.usdAnnual : p.usdMonthly);
+
+      const priceHtml = priceVal === null
+        ? "Custom"
+        : (isInr ? `₹${priceVal.toLocaleString("en-IN")}` : `$${priceVal}`);
+
+      const periodText = priceVal === null
+        ? "Tailored volume & SLA"
+        : priceVal === 0
+          ? "Free forever · 0% Meta markup"
+          : `/month · ${isAnnual ? "billed annually (save 20%)" : "billed monthly"}`;
+
+      const hit = p.id === recId;
+      return `
+        <div class="plan-card ${p.popular ? "popular" : ""} ${hit ? "recommended-hit" : ""}">
+          ${p.popular ? `<span class="plan-badge">★ Most Popular</span>` : (hit ? `<span class="plan-badge" style="background:var(--indigo-600);">Best Fit For You</span>` : "")}
+          <div>
+            <h3 style="font-size:20px; margin-bottom:6px;">${escapeHtml(p.name)}</h3>
+            <p style="font-size:13px; color:var(--ink-secondary); min-height:38px;">${escapeHtml(p.tagline)}</p>
+            <div class="plan-price">${priceHtml}</div>
+            <div class="plan-period">${periodText}</div>
+            <ul class="plan-features">
+              ${p.features.map((f) => `
+                <li><span style="color:var(--emerald-600); font-weight:700;">✓</span><span>${escapeHtml(f)}</span></li>
+              `).join("")}
+            </ul>
+            ${(p.id === "starter" || p.id === "business") ? `<div style="font-size:11.5px; color:var(--ink-muted); margin-top:12px;">Extra team seats: ${extraSeatPrice} each</div>` : ""}
+          </div>
+          <button type="button" class="btn ${p.popular || hit ? "btn-primary" : "btn-secondary"}" style="width:100%;" ${p.id === "enterprise" ? 'data-open-modal="demo"' : 'data-open-auth="signup"'}>
+            ${escapeHtml(p.cta)}
+          </button>
+        </div>
+      `;
+    }).join("");
+
+    document.getElementById("comparisonTbody").innerHTML = D.comparisonRows.map((row) => `
+      <tr>
+        <td style="font-weight:600;">${escapeHtml(row[0])}</td>
+        <td>${escapeHtml(row[1])}</td>
+        <td>${escapeHtml(row[2])}</td>
+        <td style="font-weight:600; color:var(--emerald-700);">${escapeHtml(row[3])}</td>
+        <td>${escapeHtml(row[4])}</td>
+      </tr>
+    `).join("");
+  }
+
+  document.querySelectorAll("[data-billing]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.billing = btn.dataset.billing;
+      document.querySelectorAll("[data-billing]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderPricing();
+    });
+  });
+
+  document.querySelectorAll("[data-currency]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.currency = btn.dataset.currency;
+      document.querySelectorAll("[data-currency]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderPricing();
+      renderTools();
+    });
+  });
+
+  document.querySelectorAll("[data-need]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.recNeed = btn.dataset.need;
+      document.querySelectorAll("[data-need]").forEach((b) => b.classList.toggle("active", b === btn));
+      renderPricing();
+    });
+  });
+
+  const seatsSliderEl = document.getElementById("recSeatsSlider");
+  paintRangeTrack(seatsSliderEl, "var(--indigo-600)");
+  seatsSliderEl.addEventListener("input", (e) => {
+    state.recSeats = Number(e.target.value);
+    paintRangeTrack(e.target, "var(--indigo-600)");
+    renderPricing();
+  });
+
+  document.getElementById("toggleCompareTableBtn").addEventListener("click", (e) => {
+    state.compareTableOpen = !state.compareTableOpen;
+    document.getElementById("comparisonWrap").style.display = state.compareTableOpen ? "block" : "none";
+    e.target.textContent = state.compareTableOpen ? "Hide feature comparison ↑" : "Compare every feature across plans ↓";
+  });
+
+  /* ------------------------------------------------------------------------
+     7. WhatsApp OTP Developer Section
+     ------------------------------------------------------------------------ */
+  function renderOtpSection() {
+    document.querySelectorAll("[data-otp-lang]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.otpLang === state.otpLang);
+    });
+    document.getElementById("otpCodePre").textContent = D.otpSnippets[state.otpLang];
+  }
+
+  document.querySelectorAll("[data-otp-lang]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.otpLang = btn.dataset.otpLang;
+      renderOtpSection();
+    });
+  });
+
+  document.getElementById("copyOtpCodeBtn").addEventListener("click", () => {
+    navigator.clipboard?.writeText(D.otpSnippets[state.otpLang]).catch(() => {});
+    showToast("OTP snippet copied to clipboard!");
+  });
+
+  document.getElementById("simulateOtpBtn").addEventListener("click", () => {
+    const code = Math.floor(100000 + Math.random() * 900000).toString();
+    const formatted = code.slice(0, 3) + " " + code.slice(3);
+    const ms = Math.floor(780 + Math.random() * 420);
+    document.getElementById("otpSimCode").textContent = formatted;
+    document.getElementById("otpSimStatus").textContent = `Delivered via Meta Cloud API in ${ms}ms · Webhook 200 OK`;
+    showToast(`WhatsApp OTP ${formatted} delivered in ${ms}ms!`);
+  });
+
+  /* ------------------------------------------------------------------------
+     8. Built-In Free Tools Hub (Link & QR, ROI Calculator, Meta Rates)
+     ------------------------------------------------------------------------ */
+  function buildDeterministicQrSvg(seedStr) {
+    let hash = 2166136261;
+    for (let i = 0; i < seedStr.length; i++) {
+      hash ^= seedStr.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    const size = 21;
+    let rects = "";
+    const isFinder = (r, c) =>
+      (r < 7 && c < 7) || (r < 7 && c >= size - 7) || (r >= size - 7 && c < 7);
+
+    for (let r = 0; r < size; r++) {
+      for (let c = 0; c < size; c++) {
+        let on = false;
+        if (isFinder(r, c)) {
+          const lr = r >= size - 7 ? r - (size - 7) : r;
+          const lc = c >= size - 7 ? c - (size - 7) : c;
+          on = lr === 0 || lr === 6 || lc === 0 || lc === 6 || (lr >= 2 && lr <= 4 && lc >= 2 && lc <= 4);
+        } else {
+          hash = Math.imul(hash ^ (r * 31 + c), 16777619);
+          on = ((hash >>> 0) % 10) > 4;
+        }
+        if (on) rects += `<rect x="${c * 6}" y="${r * 6}" width="5.5" height="5.5" rx="1" fill="#0f172a"/>`;
+      }
+    }
+    return `<svg width="126" height="126" viewBox="0 0 ${size * 6} ${size * 6}" style="background:#fff; padding:8px; border-radius:12px; border:1px solid var(--border-light);">${rects}</svg>`;
+  }
+
+  function updateLinkToolOutputs() {
+    const cleanPhone = state.toolLinkPhone.replace(/[^0-9]/g, "") || "919773077274";
+    const waUrl = `https://wa.me/${cleanPhone}?text=${encodeURIComponent(state.toolLinkMsg)}`;
+    const qrSlot = document.getElementById("toolQrSlot");
+    const linkBox = document.getElementById("toolWaUrlBox");
+    if (qrSlot) qrSlot.innerHTML = buildDeterministicQrSvg(waUrl);
+    if (linkBox) linkBox.textContent = waUrl;
+    return waUrl;
+  }
+
+  function updateRoiToolOutputs() {
+    const extraOrders = Math.round(state.roiLeads * (state.roiConv / 100));
+    const addedRev = extraOrders * state.roiAov;
+    const planCost = state.currency === "INR" ? 2399 : 39;
+    const netRoi = state.currency === "INR" ? Math.round(addedRev / planCost) : Math.round((addedRev / 83) / planCost);
+
+    const leadsOut = document.getElementById("roiLeadsVal");
+    const aovOut = document.getElementById("roiAovVal");
+    const convOut = document.getElementById("roiConvVal");
+    const revOut = document.getElementById("roiRevOut");
+    const subOut = document.getElementById("roiSubOut");
+
+    if (leadsOut) leadsOut.textContent = state.roiLeads.toLocaleString("en-IN");
+    if (aovOut) aovOut.textContent = `₹${state.roiAov.toLocaleString("en-IN")}`;
+    if (convOut) convOut.textContent = `${state.roiConv}%`;
+    if (revOut) revOut.textContent = `+₹${addedRev.toLocaleString("en-IN")}/mo`;
+    if (subOut) {
+      subOut.innerHTML = `From <strong>${extraOrders} additional closed orders</strong> per month (~${netRoi}× return on the Business plan).`;
+    }
+  }
+
+  function updateRatesToolOutputs() {
+    const mktCost = Math.round(state.rateMkt * 0.82);
+    const utilCost = Math.round(state.rateUtil * 0.12);
+    const totalMeta = mktCost + utilCost;
+
+    const mktVal = document.getElementById("rateMktVal");
+    const utilVal = document.getElementById("rateUtilVal");
+    const svcVal = document.getElementById("rateSvcVal");
+    const totalOut = document.getElementById("ratesTotalOut");
+    const breakdownOut = document.getElementById("ratesBreakdownOut");
+    const savedOut = document.getElementById("ratesSavedOut");
+
+    if (mktVal) mktVal.textContent = state.rateMkt.toLocaleString("en-IN");
+    if (utilVal) utilVal.textContent = state.rateUtil.toLocaleString("en-IN");
+    if (svcVal) svcVal.textContent = state.rateSvc.toLocaleString("en-IN");
+    if (totalOut) totalOut.textContent = `₹${totalMeta.toLocaleString("en-IN")}/mo`;
+    if (breakdownOut) {
+      breakdownOut.textContent = `Marketing: ₹${mktCost.toLocaleString("en-IN")} · Utility: ₹${utilCost.toLocaleString("en-IN")} · Service: ₹0`;
+    }
+    if (savedOut) {
+      savedOut.textContent = `Platform markup saved: ₹${Math.round(totalMeta * 0.2).toLocaleString("en-IN")}/mo vs marked-up BSPs`;
+    }
+  }
+
+  function renderTools() {
+    document.querySelectorAll("[data-tool]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.tool === state.activeTool);
+    });
+    const ws = document.getElementById("toolWorkspace");
+
+    if (state.activeTool === "link") {
+      ws.innerHTML = `
+        <div>
+          <h3 style="font-size:20px; margin-bottom:14px;">WhatsApp Click-to-Chat &amp; QR Generator</h3>
+          <div class="field-group">
+            <label class="field-label" for="toolPhoneIn">WhatsApp Number (with country code)</label>
+            <input id="toolPhoneIn" class="field-input" value="${escapeHtml(state.toolLinkPhone)}" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="toolMsgIn">Pre-filled Greeting Message</label>
+            <textarea id="toolMsgIn" rows="3" class="field-input">${escapeHtml(state.toolLinkMsg)}</textarea>
+          </div>
+        </div>
+        <div class="tool-result-card">
+          <div style="display:flex; gap:18px; align-items:center; flex-wrap:wrap;">
+            <div id="toolQrSlot"></div>
+            <div style="flex:1; min-width:200px;">
+              <div class="field-label" style="margin-bottom:6px;">Generated wa.me Link</div>
+              <div id="toolWaUrlBox" class="mono tool-link-box"></div>
+              <button type="button" class="btn btn-primary btn-sm" id="copyWaLinkBtn">Copy Link</button>
+            </div>
+          </div>
+        </div>
+      `;
+      updateLinkToolOutputs();
+      document.getElementById("toolPhoneIn").addEventListener("input", (e) => {
+        state.toolLinkPhone = e.target.value;
+        updateLinkToolOutputs();
+      });
+      document.getElementById("toolMsgIn").addEventListener("input", (e) => {
+        state.toolLinkMsg = e.target.value;
+        updateLinkToolOutputs();
+      });
+      document.getElementById("copyWaLinkBtn").addEventListener("click", () => {
+        const currentUrl = updateLinkToolOutputs();
+        navigator.clipboard?.writeText(currentUrl).catch(() => {});
+        showToast("WhatsApp link copied!");
+      });
+      return;
+    }
+
+    if (state.activeTool === "roi") {
+      ws.innerHTML = `
+        <div>
+          <h3 style="font-size:20px; margin-bottom:14px;">WhatsApp CRM &amp; Broadcast ROI Calculator</h3>
+          <div class="field-group">
+            <label class="field-label" for="roiLeadsIn">Monthly Inquiries / Leads: <strong id="roiLeadsVal" class="mono"></strong></label>
+            <input id="roiLeadsIn" class="cl-range" type="range" min="50" max="5000" step="50" value="${state.roiLeads}" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="roiAovIn">Average Order Value (₹): <strong id="roiAovVal" class="mono"></strong></label>
+            <input id="roiAovIn" class="cl-range" type="range" min="500" max="25000" step="100" value="${state.roiAov}" />
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="roiConvIn">Expected Conversion Lift via Instant Replies: <strong id="roiConvVal" class="mono"></strong></label>
+            <input id="roiConvIn" class="cl-range" type="range" min="2" max="30" step="1" value="${state.roiConv}" />
+          </div>
+        </div>
+        <div class="tool-result-card">
+          <span class="section-kicker">Projected Monthly Impact</span>
+          <div id="roiRevOut" style="font-family:var(--font-display); font-size:36px; font-weight:800; color:var(--emerald-700); margin:6px 0;"></div>
+          <p id="roiSubOut" style="font-size:14px; color:var(--ink-secondary); margin-bottom:16px;"></p>
+          <button type="button" class="btn btn-primary btn-sm" data-open-auth="signup">Lock in 14-day free trial →</button>
+        </div>
+      `;
+      const leadsIn = document.getElementById("roiLeadsIn");
+      const aovIn = document.getElementById("roiAovIn");
+      const convIn = document.getElementById("roiConvIn");
+
+      paintRangeTrack(leadsIn, "var(--emerald-600)");
+      paintRangeTrack(aovIn, "var(--emerald-600)");
+      paintRangeTrack(convIn, "var(--emerald-600)");
+      updateRoiToolOutputs();
+
+      leadsIn.addEventListener("input", (e) => {
+        state.roiLeads = Number(e.target.value);
+        paintRangeTrack(e.target, "var(--emerald-600)");
+        updateRoiToolOutputs();
+      });
+      aovIn.addEventListener("input", (e) => {
+        state.roiAov = Number(e.target.value);
+        paintRangeTrack(e.target, "var(--emerald-600)");
+        updateRoiToolOutputs();
+      });
+      convIn.addEventListener("input", (e) => {
+        state.roiConv = Number(e.target.value);
+        paintRangeTrack(e.target, "var(--emerald-600)");
+        updateRoiToolOutputs();
+      });
+      return;
+    }
+
+    // Meta Message Cost Estimator
+    ws.innerHTML = `
+      <div>
+        <h3 style="font-size:20px; margin-bottom:14px;">Meta Per-Message Cost Estimator (India · 0% Markup)</h3>
+        <div class="field-group">
+          <label class="field-label" for="rateMktIn">Marketing Broadcasts (~₹0.82/msg): <strong id="rateMktVal" class="mono"></strong></label>
+          <input id="rateMktIn" class="cl-range indigo" type="range" min="0" max="25000" step="250" value="${state.rateMkt}" />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="rateUtilIn">Utility Alerts — Orders / Invoices (~₹0.12/msg): <strong id="rateUtilVal" class="mono"></strong></label>
+          <input id="rateUtilIn" class="cl-range indigo" type="range" min="0" max="25000" step="250" value="${state.rateUtil}" />
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="rateSvcIn">Inbound Customer Service Replies (First 1,000/mo FREE): <strong id="rateSvcVal" class="mono"></strong></label>
+          <input id="rateSvcIn" class="cl-range indigo" type="range" min="0" max="1000" step="50" value="${state.rateSvc}" />
+        </div>
+      </div>
+      <div class="tool-result-card">
+        <span class="section-kicker">Estimated Direct Meta Bill</span>
+        <div id="ratesTotalOut" style="font-family:var(--font-display); font-size:36px; font-weight:800; color:var(--ink-primary); margin:6px 0;"></div>
+        <div style="font-size:13.5px; color:var(--ink-secondary); display:flex; flex-direction:column; gap:6px; margin-bottom:14px;">
+          <span id="ratesBreakdownOut"></span>
+          <strong id="ratesSavedOut" style="color:var(--emerald-700);"></strong>
+        </div>
+      </div>
+    `;
+    const mktIn = document.getElementById("rateMktIn");
+    const utilIn = document.getElementById("rateUtilIn");
+    const svcIn = document.getElementById("rateSvcIn");
+
+    paintRangeTrack(mktIn, "var(--indigo-600)");
+    paintRangeTrack(utilIn, "var(--indigo-600)");
+    paintRangeTrack(svcIn, "var(--indigo-600)");
+    updateRatesToolOutputs();
+
+    mktIn.addEventListener("input", (e) => {
+      state.rateMkt = Number(e.target.value);
+      paintRangeTrack(e.target, "var(--indigo-600)");
+      updateRatesToolOutputs();
+    });
+    utilIn.addEventListener("input", (e) => {
+      state.rateUtil = Number(e.target.value);
+      paintRangeTrack(e.target, "var(--indigo-600)");
+      updateRatesToolOutputs();
+    });
+    svcIn.addEventListener("input", (e) => {
+      state.rateSvc = Number(e.target.value);
+      paintRangeTrack(e.target, "var(--indigo-600)");
+      updateRatesToolOutputs();
+    });
+  }
+
+  document.querySelectorAll("[data-tool]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.activeTool = btn.dataset.tool;
+      renderTools();
+    });
+  });
+
+  document.querySelectorAll("[data-jump-tool]").forEach((link) => {
+    link.addEventListener("click", () => {
+      state.activeTool = link.dataset.jumpTool;
+      renderTools();
+    });
+  });
+
+  /* ------------------------------------------------------------------------
+     9. Testimonials, Articles & FAQs
+     ------------------------------------------------------------------------ */
+  function renderSocialAndFaq() {
+    document.getElementById("testimonialsGrid").innerHTML = D.testimonials.map((t) => `
+      <div class="quote-card">
+        <div>
+          <span class="thread-pill" style="margin-bottom:12px;">${escapeHtml(t.metric)}</span>
+          <p style="font-size:15px; line-height:1.65; color:var(--ink-primary);">"${escapeHtml(t.quote)}"</p>
+        </div>
+        <div>
+          <strong style="font-size:14.5px; display:block;">${escapeHtml(t.author)}</strong>
+          <span style="font-size:13px; color:var(--ink-muted);">${escapeHtml(t.role)}</span>
+        </div>
+      </div>
+    `).join("");
+
+    document.getElementById("articlesGrid").innerHTML = D.articles.map((a) => `
+      <article class="pillar-card" style="justify-content:space-between;">
+        <div>
+          <div style="display:flex; justify-content:space-between; font-size:12px; color:var(--ink-muted); margin-bottom:8px;">
+            <strong style="color:var(--indigo-600);">${escapeHtml(a.tag)}</strong>
+            <span>${escapeHtml(a.readTime)}</span>
+          </div>
+          <h3 style="font-size:19px; margin-bottom:10px;">${escapeHtml(a.title)}</h3>
+          <p style="font-size:14px; color:var(--ink-secondary);">${escapeHtml(a.summary)}</p>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" style="width:fit-content;" data-read-article="${a.id}">Read playbook →</button>
+      </article>
+    `).join("");
+
+    document.getElementById("faqList").innerHTML = D.faqs.map((f, idx) => `
+      <div class="faq-item ${idx === 0 ? "open" : ""}">
+        <button type="button" class="faq-trigger">
+          <span>${escapeHtml(f.q)}</span>
+          <span class="mono" style="font-size:18px; color:var(--ink-muted);">${idx === 0 ? "−" : "+"}</span>
+        </button>
+        <div class="faq-body">${escapeHtml(f.a)}</div>
+      </div>
+    `).join("");
+
+    document.querySelectorAll(".faq-trigger").forEach((trig) => {
+      trig.addEventListener("click", () => {
+        const item = trig.parentElement;
+        const open = item.classList.toggle("open");
+        trig.querySelector(".mono").textContent = open ? "−" : "+";
+      });
+    });
+
+    document.querySelectorAll("[data-read-article]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const art = D.articles.find((a) => a.id === btn.dataset.readArticle);
+        if (!art) return;
+        openInfoModal(`
+          <span class="section-kicker">${escapeHtml(art.tag)} · ${escapeHtml(art.readTime)}</span>
+          <h3 style="font-size:24px; margin-bottom:12px;">${escapeHtml(art.title)}</h3>
+          <p style="font-size:15.5px; line-height:1.7; color:var(--ink-secondary); margin-bottom:20px;">${escapeHtml(art.body)}</p>
+          <button type="button" class="btn btn-primary" data-open-auth="signup">Try this workflow free →</button>
+        `);
+      });
+    });
+  }
+
+  /* ------------------------------------------------------------------------
+     10. Modals (Demo, Auth, Info/Partner/Legal, Cmd+K Search)
+     ------------------------------------------------------------------------ */
+  function closeAllModals() {
+    document.querySelectorAll(".modal-backdrop").forEach((m) => m.classList.remove("open"));
+  }
+
+  function openModal(id) {
+    closeAllModals();
+    document.getElementById(id).classList.add("open");
+  }
+
+  function openInfoModal(html) {
+    document.getElementById("infoModalBody").innerHTML = html;
+    openModal("infoModal");
+  }
+
+  function renderAuthForm() {
+    const isHi = state.authLang === "hi";
+    document.getElementById("authTabSignup").classList.toggle("active", state.authMode === "signup");
+    document.getElementById("authTabLogin").classList.toggle("active", state.authMode === "login");
+
+    const box = document.getElementById("authFormContainer");
+    if (state.authMode === "signup") {
+      box.innerHTML = `
+        <h3 style="font-size:22px; margin-bottom:6px;">${isHi ? "अपना WhatsApp CRM वर्कस्पेस बनाएँ" : "Create your ChatLedger workspace"}</h3>
+        <p style="font-size:13.5px; color:var(--ink-secondary); margin-bottom:16px;">${isHi ? "14-दिन का फ्री ट्रायल · बिना क्रेडिट कार्ड" : "14-day free trial · Zero credit card required"}</p>
+        <form id="authSubmitForm">
+          <div class="field-group">
+            <label class="field-label">${isHi ? "वर्कस्पेस नाम" : "Workspace / Company Name"}</label>
+            <input required class="field-input" placeholder="e.g. Apex Industrial" />
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+            <div class="field-group">
+              <label class="field-label">${isHi ? "आपका नाम" : "Your Name"}</label>
+              <input required class="field-input" placeholder="Aarav Mehta" />
+            </div>
+            <div class="field-group">
+              <label class="field-label">${isHi ? "बिज़नेस WhatsApp नंबर" : "Business WhatsApp"}</label>
+              <input required class="field-input" value="+91 " />
+            </div>
+          </div>
+          <div class="field-group">
+            <label class="field-label">${isHi ? "वर्क ईमेल" : "Work Email"}</label>
+            <input type="email" required class="field-input" placeholder="aarav@company.com" />
+          </div>
+          <div class="field-group">
+            <label class="field-label">${isHi ? "पासवर्ड" : "Password"}</label>
+            <input type="password" required class="field-input" placeholder="Min 8 characters" />
+          </div>
+          <button type="submit" class="btn btn-primary" style="width:100%;">${isHi ? "WhatsApp पर वेरिफिकेशन कोड भेजें →" : "Send verification code on WhatsApp →"}</button>
+        </form>
+      `;
+    } else {
+      box.innerHTML = `
+        <h3 style="font-size:22px; margin-bottom:6px;">${isHi ? "अपने वर्कस्पेस में साइन इन करें" : "Sign in to your workspace"}</h3>
+        <p style="font-size:13.5px; color:var(--ink-secondary); margin-bottom:16px;">${isHi ? "Shared Inbox, Pipelines और ERP एक्सेस करें" : "Access your Shared Inbox, Pipelines & Sales ERP"}</p>
+        <form id="authSubmitForm">
+          <div class="field-group">
+            <label class="field-label">${isHi ? "ईमेल पता" : "Work Email"}</label>
+            <input type="email" required class="field-input" placeholder="you@company.com" />
+          </div>
+          <div class="field-group">
+            <label class="field-label">${isHi ? "पासवर्ड" : "Password"}</label>
+            <input type="password" required class="field-input" placeholder="••••••••" />
+          </div>
+          <button type="submit" class="btn btn-primary" style="width:100%;">${isHi ? "साइन इन करें →" : "Sign In →"}</button>
+        </form>
+      `;
+    }
+
+    document.getElementById("authSubmitForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      closeAllModals();
+      showToast(state.authMode === "signup"
+        ? "Verification code sent to your WhatsApp! Workspace ready."
+        : "Signed in! Redirecting to Shared Inbox...");
+    });
+  }
+
+  document.addEventListener("click", (e) => {
+    const authTrigger = e.target.closest("[data-open-auth]");
+    if (authTrigger) {
+      state.authMode = authTrigger.dataset.openAuth;
+      renderAuthForm();
+      openModal("authModal");
+      return;
+    }
+
+    const modalTrigger = e.target.closest("[data-open-modal]");
+    if (modalTrigger) {
+      const target = modalTrigger.dataset.openModal;
+      if (target === "demo") openModal("demoModal");
+      if (target === "partner") {
+        openInfoModal(`
+          <span class="section-kicker">Agency &amp; Reseller Program</span>
+          <h3 style="font-size:24px; margin-bottom:10px;">Partner &amp; White-Label Platform</h3>
+          <p style="font-size:14.5px; color:var(--ink-secondary); margin-bottom:16px;">
+            Launch your own branded WhatsApp CRM + ERP for clients with isolated workspaces, recurring affiliate commissions, and custom domain routing.
+          </p>
+          <ul class="pillar-list" style="margin-bottom:20px;">
+            <li><span style="color:var(--emerald-600);">✓</span><span>Separate client workspaces under one agency dashboard</span></li>
+            <li><span style="color:var(--emerald-600);">✓</span><span>Custom white-label branding &amp; dedicated onboarding</span></li>
+            <li><span style="color:var(--emerald-600);">✓</span><span>Recurring revenue share on Starter &amp; Business plans</span></li>
+          </ul>
+          <button type="button" class="btn btn-primary" data-open-modal="demo">Apply via Partner Walkthrough →</button>
+        `);
+      }
+      return;
+    }
+
+    const legalTrigger = e.target.closest("[data-open-legal]");
+    if (legalTrigger) {
+      const kind = legalTrigger.dataset.openLegal;
+      openInfoModal(`
+        <span class="section-kicker">Trust &amp; Compliance</span>
+        <h3 style="font-size:22px; margin-bottom:10px;">${kind === "privacy" ? "Privacy Policy & Data Processing Agreement" : "Terms of Service & 99.9% SLA"}</h3>
+        <p style="font-size:14.5px; color:var(--ink-secondary); line-height:1.65;">
+          ChatLedger operates exclusively over the Official Meta WhatsApp Cloud API with end-to-end TLS encryption, role-based access control, full data deletion support, and GDPR/DPDP-aligned data processing.
+        </p>
+      `);
+      return;
+    }
+
+    if (e.target.closest("[data-close-modal]") || e.target.classList.contains("modal-backdrop")) {
+      closeAllModals();
+    }
+  });
+
+  document.getElementById("authTabSignup").addEventListener("click", () => { state.authMode = "signup"; renderAuthForm(); });
+  document.getElementById("authTabLogin").addEventListener("click", () => { state.authMode = "login"; renderAuthForm(); });
+  document.getElementById("authLangToggle").addEventListener("click", () => {
+    state.authLang = state.authLang === "en" ? "hi" : "en";
+    renderAuthForm();
+  });
+
+  document.querySelectorAll("[data-slot]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.demoSlot = btn.dataset.slot;
+      document.querySelectorAll("[data-slot]").forEach((b) => b.classList.toggle("active", b === btn));
+    });
+  });
+
+  document.getElementById("demoForm").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const name = document.getElementById("demoName").value;
+    closeAllModals();
+    showToast(`Demo confirmed for ${name} tomorrow at ${state.demoSlot}!`);
+  });
+
+  // Command Search (Ctrl+K)
+  const cmdItems = [
+    { label: "Shared Team Inbox (Hero Preview)", href: "#top", action: () => { state.ccTab = "inbox"; renderCommandCenter(); } },
+    { label: "8-Module Platform Explorer", href: "#platform" },
+    { label: "Quote → Order → Tax Invoice ERP", href: "#erp-flow" },
+    { label: "Integrations (Shopify, IndiaMART, MCP)", href: "#integrations" },
+    { label: "Pricing & Interactive Plan Finder", href: "#pricing" },
+    { label: "WhatsApp OTP API (₹199/mo)", href: "#otp-api" },
+    { label: "Free WhatsApp Link & QR Generator", href: "#tools", action: () => { state.activeTool = "link"; renderTools(); } },
+    { label: "WhatsApp ROI Calculator", href: "#tools", action: () => { state.activeTool = "roi"; renderTools(); } }
+  ];
+
+  function renderCmdResults(q = "") {
+    const query = q.toLowerCase().trim();
+    const hits = cmdItems.filter((i) => i.label.toLowerCase().includes(query));
+    document.getElementById("cmdResultsList").innerHTML = hits.map((h, idx) => `
+      <a href="${h.href}" data-cmd-idx="${idx}" class="cmd-result-item">
+        <span>${escapeHtml(h.label)}</span>
+        <span style="color:var(--ink-muted);">Jump →</span>
+      </a>
+    `).join("") || `<div style="padding:12px; color:var(--ink-muted); font-size:13.5px;">No matching sections found.</div>`;
+
+    document.querySelectorAll("[data-cmd-idx]").forEach((el) => {
+      el.addEventListener("click", () => {
+        const hit = hits[Number(el.dataset.cmdIdx)];
+        if (hit && hit.action) hit.action();
+        closeAllModals();
+      });
+    });
+  }
+
+  document.getElementById("openCmdSearch").addEventListener("click", () => {
+    renderCmdResults("");
+    openModal("cmdModal");
+    setTimeout(() => document.getElementById("cmdSearchInput").focus(), 40);
+  });
+
+  document.getElementById("cmdSearchInput").addEventListener("input", (e) => renderCmdResults(e.target.value));
+
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      renderCmdResults("");
+      openModal("cmdModal");
+      setTimeout(() => document.getElementById("cmdSearchInput").focus(), 40);
+    } else if (e.key === "Escape") {
+      closeAllModals();
+    }
+  });
+
+  // Mobile nav toggle
+  document.getElementById("mobileMenuBtn").addEventListener("click", () => {
+    const drawer = document.getElementById("mobileNavDrawer");
+    drawer.style.display = drawer.style.display === "none" ? "block" : "none";
+  });
+
+  // Initial renders
+  renderCommandCenter();
+  renderIndustriesAndCompare();
+  renderPlatformExplorer();
+  renderErpSimulator();
+  renderIntegrations();
+  renderPricing();
+  renderOtpSection();
+  renderTools();
+  renderSocialAndFaq();
+})();
