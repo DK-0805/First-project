@@ -1284,7 +1284,7 @@
             <span class="cc-live-badge">${cfg.apiKey ? "KEY SAVED" : "API KEY NEEDED"}</span>
           </div>
           <p style="font-size:12px; color:var(--ink-secondary); margin-bottom:8px;">
-            Paste your Web <span class="mono">apiKey</span> or full <span class="mono">firebaseConfig</span> from Firebase Console (or set it in <span class="mono">js/firebase-config.js</span>).
+            Paste your Web <span class="mono">apiKey</span> or full <span class="mono">firebaseConfig</span> from Firebase Console (or set it in <span class="mono">firebase-config.js</span>).
           </p>
           <textarea id="firebasePasteInput" rows="2" class="field-input mono" style="font-size:11.5px; margin-bottom:8px;" placeholder="AIzaSy... or const firebaseConfig = { apiKey: &quot;...&quot;, ... }"></textarea>
           <button type="button" class="btn btn-secondary btn-sm" id="saveFirebaseCfgBtn" style="width:100%;">Save &amp; Connect Google Sign-In</button>
