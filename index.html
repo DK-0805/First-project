@@ -100,6 +100,7 @@
         <button type="button" class="btn btn-secondary btn-sm header-demo" data-open-modal="demo">Book Demo</button>
         <button type="button" class="btn btn-primary btn-sm" id="headerStartFreeBtn" data-open-auth="signup">Start Free →</button>
         <div class="header-user-wrap" id="headerUserWrap">
+          <button type="button" class="btn btn-primary btn-sm" id="headerDashboardBtn">Dashboard</button>
           <button type="button" class="user-chip-btn" id="headerUserChip" title="View Google account details">
             <span class="user-avatar" id="headerUserAvatar">U</span>
             <span class="user-chip-name" id="headerUserName">Account</span>
@@ -132,7 +133,10 @@
           <span class="user-avatar" id="mobileUserAvatar">U</span>
           <span class="user-chip-name" id="mobileUserName">Account</span>
         </button>
-        <button type="button" class="btn btn-signout btn-sm" id="mobileSignOutBtn">Sign out</button>
+        <div style="display:flex; gap:8px;">
+          <button type="button" class="btn btn-primary btn-sm" id="mobileDashboardBtn">Dashboard</button>
+          <button type="button" class="btn btn-signout btn-sm" id="mobileSignOutBtn">Sign out</button>
+        </div>
       </div>
     </div>
   </div>
@@ -150,7 +154,8 @@
                 <span id="heroUserEmail" style="color:var(--ink-secondary);"></span>
               </div>
             </div>
-            <div style="display:flex; gap:8px;">
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary btn-sm" id="heroDashboardBtn">Open Dashboard →</button>
               <button type="button" class="btn btn-secondary btn-sm" id="heroViewAccountBtn">Google Details</button>
               <button type="button" class="btn btn-signout btn-sm" id="heroSignOutBtn">Sign out</button>
             </div>
@@ -605,6 +610,9 @@
     </section>
   </main>
 
+  <!-- Threads-Style Community & Workspace Dashboard (Shown after Google Sign-In) -->
+  <section id="dashboardView" class="dashboard-section" aria-label="ChatLedger Community Dashboard"></section>
+
   <!-- Clean Organized Footer -->
   <footer class="site-footer">
     <div class="container">
@@ -786,6 +794,7 @@
 
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
   <script src="firebase-config.js"></script>
   <script src="data.js"></script>
   <script src="app.js"></script>

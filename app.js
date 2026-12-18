@@ -44,7 +44,18 @@
     demoSlot: "11:00 AM IST",
     currentUser: null,
     firebaseReady: false,
-    showConfigBox: false
+    showConfigBox: false,
+    activeView: "landing",
+    dashTab: "feed",
+    dashSearch: "",
+    composerText: "",
+    composerPreview: false,
+    emojiCat: "popular",
+    emojiOpen: false,
+    openComments: {},
+    posts: [],
+    postsMode: "local",
+    firestoreError: ""
   };
 
   function showToast(msg) {
@@ -1006,6 +1017,73 @@
      10. Firebase Auth (Google Login, User Details & Sign Out) + Modals
      ------------------------------------------------------------------------ */
   const FIREBASE_RUNTIME_KEY = "chatledger-firebase-runtime";
+  const POSTS_STORAGE_KEY = "chatledger-community-posts-v1";
+  let firestoreDb = null;
+  let postsUnsubscribe = null;
+
+  const EMOJI_CATEGORIES = {
+    popular: ["😀", "🔥", "🚀", "💡", "👏", "❤️", "🎉", "✅", "💬", "🙌", "⚡", "✨", "😎", "🤩", "🙏", "👍"],
+    business: ["💼", "📈", "🧾", "📦", "💰", "🤝", "📊", "🏷️", "🛒", "💳", "📅", "📞", "🏢", "🎯", "🔑", "⚙️"],
+    reactions: ["😂", "🥹", "😍", "🤯", "🤔", "🫡", "🥳", "💪", "👀", "💯", "🫶", "🤞", "😅", "😇", "🤙", "🌟"],
+    symbols: ["👉", "📌", "🔔", "⚠️", "🟢", "🟣", "🔒", "🔗", "📎", "📝", "⏱️", "📣", "⭐", "💎", "🏆", "🚩"]
+  };
+
+  const DEFAULT_COMMUNITY_POSTS = [
+    {
+      id: "seed-post-1",
+      authorUid: "seed-aarav",
+      authorName: "Aarav Mehta",
+      authorEmail: "aarav@apexindustrial.in",
+      authorPhoto: "",
+      content: "Just moved our Pune wholesale desk onto **ChatLedger Shared Inbox** 🚀\n\n> Cut our quote-to-WhatsApp turnaround from 35 mins to under 90 seconds!\n\n- Auto-routed IndiaMART inquiries\n- Sent 18% GST PDF quotes right in chat\n- Zero Meta rate markup 💰",
+      createdAtMs: Date.now() - 1000 * 60 * 42,
+      likes: ["seed-priya", "seed-rohan"],
+      saves: ["seed-priya"],
+      comments: [
+        {
+          id: "seed-c-1",
+          authorUid: "seed-priya",
+          authorName: "Priya Nair",
+          authorPhoto: "",
+          text: "Saved this workflow! Are you using the `dealer_restock_v3` template for repeat buyers? 🙌",
+          createdAtMs: Date.now() - 1000 * 60 * 24
+        }
+      ]
+    },
+    {
+      id: "seed-post-2",
+      authorUid: "seed-priya",
+      authorName: "Priya Nair",
+      authorEmail: "priya@verdebotanics.co",
+      authorPhoto: "",
+      content: "**Quick D2C Playbook ✨**\n\nAdding a `5% Prepaid UPI` nudge 60 seconds after Shopify COD checkout dropped our RTO by **31%** this month 📦✅\n\nDrop a comment if you want our exact button copy!",
+      createdAtMs: Date.now() - 1000 * 60 * 130,
+      likes: ["seed-aarav"],
+      saves: ["seed-aarav", "seed-rohan"],
+      comments: []
+    },
+    {
+      id: "seed-post-3",
+      authorUid: "seed-rohan",
+      authorName: "Rohan Desai",
+      authorEmail: "rohan@fittingohardware.com",
+      authorPhoto: "",
+      content: "Testing *WhatsApp OTP* (`₹199/mo`) vs SMS OTP for dealer portal login 🔐\n\nDelivery averaged `940ms` with **0 failed logins** across 1,200 dealers today 🔥",
+      createdAtMs: Date.now() - 1000 * 60 * 310,
+      likes: ["seed-aarav", "seed-priya"],
+      saves: [],
+      comments: [
+        {
+          id: "seed-c-2",
+          authorUid: "seed-aarav",
+          authorName: "Aarav Mehta",
+          authorPhoto: "",
+          text: "That latency is wild ⚡ Switching our distributor app next week!",
+          createdAtMs: Date.now() - 1000 * 60 * 220
+        }
+      ]
+    }
+  ];
 
   function getActiveFirebaseConfig() {
     const base = Object.assign(
@@ -1040,11 +1118,23 @@
         firebase.initializeApp(cfg);
       }
       state.firebaseReady = true;
+      if (typeof firebase.firestore === "function") {
+        firestoreDb = firebase.firestore();
+      }
       if (!initFirebaseAuth._bound) {
         initFirebaseAuth._bound = true;
         firebase.auth().onAuthStateChanged((user) => {
+          const wasSignedIn = Boolean(state.currentUser);
           state.currentUser = user || null;
           syncAuthUI();
+          if (user) {
+            subscribeCommunityPosts();
+            if (!wasSignedIn && (window.location.hash === "#dashboard" || state.activeView === "dashboard")) {
+              renderDashboard();
+            }
+          } else if (state.activeView === "dashboard") {
+            renderDashboard();
+          }
         });
       }
       return true;
@@ -1092,6 +1182,752 @@
       renderAvatarContent(document.getElementById("headerUserAvatar"), user);
       renderAvatarContent(document.getElementById("mobileUserAvatar"), user);
       renderAvatarContent(document.getElementById("heroUserAvatar"), user);
+      if (state.activeView === "dashboard") renderDashboard();
+    }
+  }
+
+  /* ------------------------------------------------------------------------
+     10B. Threads-Style Community Dashboard (Posts, Emoji, Format, Saved)
+     ------------------------------------------------------------------------ */
+  function loadLocalPosts() {
+    try {
+      const raw = localStorage.getItem(POSTS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length) return parsed;
+      }
+    } catch (e) {}
+    const seeded = JSON.parse(JSON.stringify(DEFAULT_COMMUNITY_POSTS));
+    saveLocalPosts(seeded);
+    return seeded;
+  }
+
+  function saveLocalPosts(posts) {
+    try {
+      localStorage.setItem(POSTS_STORAGE_KEY, JSON.stringify(posts));
+    } catch (e) {}
+  }
+
+  function subscribeCommunityPosts() {
+    state.posts = loadLocalPosts();
+    if (!firestoreDb) {
+      state.postsMode = "local";
+      if (state.activeView === "dashboard") renderDashboard();
+      return;
+    }
+    if (postsUnsubscribe) {
+      postsUnsubscribe();
+      postsUnsubscribe = null;
+    }
+    postsUnsubscribe = firestoreDb.collection("posts")
+      .orderBy("createdAtMs", "desc")
+      .onSnapshot(
+        (snap) => {
+          state.postsMode = "firestore";
+          state.firestoreError = "";
+          if (snap.empty && !subscribeCommunityPosts._seeded) {
+            subscribeCommunityPosts._seeded = true;
+            DEFAULT_COMMUNITY_POSTS.forEach((p) => {
+              firestoreDb.collection("posts").doc(p.id).set(p).catch(() => {});
+            });
+            return;
+          }
+          state.posts = snap.docs.map((doc) => Object.assign({ id: doc.id }, doc.data()));
+          saveLocalPosts(state.posts);
+          if (state.activeView === "dashboard") renderDashboard();
+        },
+        (err) => {
+          state.postsMode = "local";
+          state.firestoreError = (err && err.code) || "unavailable";
+          state.posts = loadLocalPosts();
+          if (state.activeView === "dashboard") renderDashboard();
+        }
+      );
+  }
+
+  function formatRelativeTime(ms) {
+    const diffSec = Math.max(1, Math.floor((Date.now() - (ms || Date.now())) / 1000));
+    if (diffSec < 60) return "Just now";
+    const mins = Math.floor(diffSec / 60);
+    if (mins < 60) return `${mins}m`;
+    const hrs = Math.floor(mins / 60);
+    if (hrs < 24) return `${hrs}h`;
+    const days = Math.floor(hrs / 24);
+    return `${days}d`;
+  }
+
+  function formatPostHtml(raw) {
+    const escaped = escapeHtml(raw || "");
+    const lines = escaped.split(/\r?\n/);
+    let htmlParts = [];
+    let inList = false;
+
+    const inlineFormat = (str) => {
+      let s = str;
+      s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+      s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      s = s.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, "$1<em>$2</em>");
+      s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+      s = s.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
+      return s;
+    };
+
+    lines.forEach((line) => {
+      if (/^[-*]\s+/.test(line)) {
+        if (!inList) {
+          htmlParts.push("<ul>");
+          inList = true;
+        }
+        htmlParts.push(`<li>${inlineFormat(line.replace(/^[-*]\s+/, ""))}</li>`);
+      } else {
+        if (inList) {
+          htmlParts.push("</ul>");
+          inList = false;
+        }
+        if (/^&gt;\s+/.test(line)) {
+          htmlParts.push(`<blockquote>${inlineFormat(line.replace(/^&gt;\s+/, ""))}</blockquote>`);
+        } else if (line.trim() === "") {
+          htmlParts.push('<div style="height:8px;"></div>');
+        } else {
+          htmlParts.push(`<div>${inlineFormat(line)}</div>`);
+        }
+      }
+    });
+    if (inList) htmlParts.push("</ul>");
+    return htmlParts.join("");
+  }
+
+  function navigateToDashboard(tab) {
+    if (tab) state.dashTab = tab;
+    state.activeView = "dashboard";
+    const mainEl = document.getElementById("top");
+    const footerEl = document.querySelector(".site-footer");
+    const dashEl = document.getElementById("dashboardView");
+    if (mainEl) mainEl.style.display = "none";
+    if (footerEl) footerEl.style.display = "none";
+    if (dashEl) dashEl.classList.add("active");
+    const drawer = document.getElementById("mobileNavDrawer");
+    if (drawer) drawer.style.display = "none";
+    if (window.location.hash !== "#dashboard") {
+      try { history.replaceState(null, "", "#dashboard"); } catch (e) { window.location.hash = "dashboard"; }
+    }
+    if (!state.posts.length) state.posts = loadLocalPosts();
+    renderDashboard();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function navigateToLanding() {
+    state.activeView = "landing";
+    const mainEl = document.getElementById("top");
+    const footerEl = document.querySelector(".site-footer");
+    const dashEl = document.getElementById("dashboardView");
+    if (mainEl) mainEl.style.display = "";
+    if (footerEl) footerEl.style.display = "";
+    if (dashEl) dashEl.classList.remove("active");
+    if (window.location.hash === "#dashboard") {
+      try { history.replaceState(null, "", "#top"); } catch (e) { window.location.hash = "top"; }
+    }
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function applyComposerFormat(kind) {
+    const ta = document.getElementById("postComposerInput");
+    if (!ta) return;
+    const start = ta.selectionStart || 0;
+    const end = ta.selectionEnd || 0;
+    const val = ta.value;
+    const selected = val.slice(start, end);
+    let replacement = selected;
+    let cursorOffset = 0;
+
+    if (kind === "bold") {
+      replacement = `**${selected || "bold text"}**`;
+      cursorOffset = selected ? replacement.length : 2;
+    } else if (kind === "italic") {
+      replacement = `*${selected || "italic text"}*`;
+      cursorOffset = selected ? replacement.length : 1;
+    } else if (kind === "strike") {
+      replacement = `~~${selected || "strikethrough"}~~`;
+      cursorOffset = selected ? replacement.length : 2;
+    } else if (kind === "code") {
+      replacement = `\`${selected || "code"}\``;
+      cursorOffset = selected ? replacement.length : 1;
+    } else if (kind === "list") {
+      const lines = (selected || "List item").split("\n").map((l) => (l.startsWith("- ") ? l : `- ${l}`)).join("\n");
+      replacement = (start > 0 && val[start - 1] !== "\n" ? "\n" : "") + lines;
+      cursorOffset = replacement.length;
+    } else if (kind === "quote") {
+      const lines = (selected || "Highlighted quote").split("\n").map((l) => (l.startsWith("> ") ? l : `> ${l}`)).join("\n");
+      replacement = (start > 0 && val[start - 1] !== "\n" ? "\n" : "") + lines;
+      cursorOffset = replacement.length;
+    }
+
+    ta.value = val.slice(0, start) + replacement + val.slice(end);
+    state.composerText = ta.value;
+    ta.focus();
+    const pos = selected ? start + replacement.length : start + cursorOffset;
+    ta.setSelectionRange(pos, selected ? pos : pos + (kind === "bold" ? 9 : kind === "italic" ? 11 : kind === "strike" ? 13 : kind === "code" ? 4 : 0));
+    updateComposerCount();
+  }
+
+  function insertComposerEmoji(emoji) {
+    const ta = document.getElementById("postComposerInput");
+    if (!ta) return;
+    const start = ta.selectionStart || ta.value.length;
+    const end = ta.selectionEnd || ta.value.length;
+    ta.value = ta.value.slice(0, start) + emoji + ta.value.slice(end);
+    state.composerText = ta.value;
+    ta.focus();
+    const pos = start + emoji.length;
+    ta.setSelectionRange(pos, pos);
+    updateComposerCount();
+  }
+
+  function updateComposerCount() {
+    const el = document.getElementById("composerCharCount");
+    if (el) el.textContent = `${state.composerText.length} / 600`;
+  }
+
+  async function publishCommunityPost() {
+    const user = state.currentUser;
+    if (!user) return;
+    const text = state.composerText.trim();
+    if (!text) {
+      showToast("Write something before posting.");
+      return;
+    }
+    const newPost = {
+      id: "post-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+      authorUid: user.uid,
+      authorName: user.displayName || (user.email ? user.email.split("@")[0] : "ChatLedger User"),
+      authorEmail: user.email || "",
+      authorPhoto: user.photoURL || "",
+      content: text.slice(0, 600),
+      createdAtMs: Date.now(),
+      likes: [],
+      saves: [],
+      comments: []
+    };
+
+    state.composerText = "";
+    state.composerPreview = false;
+    state.emojiOpen = false;
+    state.posts = [newPost, ...state.posts];
+    saveLocalPosts(state.posts);
+    renderDashboard();
+    showToast("Post published to the community feed!");
+
+    if (firestoreDb && state.postsMode === "firestore") {
+      try {
+        await firestoreDb.collection("posts").doc(newPost.id).set(newPost);
+      } catch (e) {}
+    }
+  }
+
+  async function togglePostReaction(postId, field) {
+    const user = state.currentUser;
+    if (!user) return;
+    const post = state.posts.find((p) => p.id === postId);
+    if (!post) return;
+    const arr = Array.isArray(post[field]) ? [...post[field]] : [];
+    const exists = arr.includes(user.uid);
+    post[field] = exists ? arr.filter((id) => id !== user.uid) : [...arr, user.uid];
+    saveLocalPosts(state.posts);
+    renderDashboard();
+
+    if (field === "saves") {
+      showToast(exists ? "Removed from Saved posts" : "Saved! View anytime in the Saved tab.");
+    }
+
+    if (firestoreDb && state.postsMode === "firestore") {
+      try {
+        const fv = firebase.firestore.FieldValue;
+        await firestoreDb.collection("posts").doc(postId).update({
+          [field]: exists ? fv.arrayRemove(user.uid) : fv.arrayUnion(user.uid)
+        });
+      } catch (e) {}
+    }
+  }
+
+  async function addPostComment(postId, text) {
+    const user = state.currentUser;
+    if (!user) return;
+    const clean = (text || "").trim();
+    if (!clean) return;
+    const post = state.posts.find((p) => p.id === postId);
+    if (!post) return;
+    const comment = {
+      id: "c-" + Date.now() + "-" + Math.random().toString(36).slice(2, 5),
+      authorUid: user.uid,
+      authorName: user.displayName || (user.email ? user.email.split("@")[0] : "Member"),
+      authorPhoto: user.photoURL || "",
+      text: clean.slice(0, 320),
+      createdAtMs: Date.now()
+    };
+    post.comments = [...(post.comments || []), comment];
+    state.openComments[postId] = true;
+    saveLocalPosts(state.posts);
+    renderDashboard();
+    showToast("Reply posted!");
+
+    if (firestoreDb && state.postsMode === "firestore") {
+      try {
+        await firestoreDb.collection("posts").doc(postId).update({
+          comments: firebase.firestore.FieldValue.arrayUnion(comment)
+        });
+      } catch (e) {}
+    }
+  }
+
+  async function deleteOwnPost(postId) {
+    const user = state.currentUser;
+    if (!user) return;
+    const post = state.posts.find((p) => p.id === postId);
+    if (!post || post.authorUid !== user.uid) return;
+    state.posts = state.posts.filter((p) => p.id !== postId);
+    saveLocalPosts(state.posts);
+    renderDashboard();
+    showToast("Post deleted.");
+
+    if (firestoreDb && state.postsMode === "firestore") {
+      try {
+        await firestoreDb.collection("posts").doc(postId).delete();
+      } catch (e) {}
+    }
+  }
+
+  function renderDashboard() {
+    const container = document.getElementById("dashboardView");
+    if (!container) return;
+    const user = state.currentUser;
+
+    if (!user) {
+      container.innerHTML = `
+        <div class="container">
+          <div class="dash-gate-card">
+            <span class="section-kicker">Members Community &amp; Workspace</span>
+            <h2 style="font-size:28px; margin-bottom:10px;">Sign in with Google to enter the Dashboard</h2>
+            <p style="font-size:15px; color:var(--ink-secondary); margin-bottom:22px;">
+              Publish formatted posts with emojis, like &amp; comment on teammates' threads, and save posts to your personal Saved collection.
+            </p>
+            <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary" data-open-auth="login">Sign in with Google →</button>
+              <button type="button" class="btn btn-secondary" id="dashBackLandingGate">← Back to Website</button>
+            </div>
+          </div>
+        </div>
+      `;
+      document.getElementById("dashBackLandingGate").addEventListener("click", navigateToLanding);
+      return;
+    }
+
+    const allPosts = [...state.posts].sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+    const savedPosts = allPosts.filter((p) => (p.saves || []).includes(user.uid));
+    const myPosts = allPosts.filter((p) => p.authorUid === user.uid);
+    const totalLikesReceived = myPosts.reduce((sum, p) => sum + ((p.likes || []).length), 0);
+
+    let visiblePosts = state.dashTab === "saved" ? savedPosts : state.dashTab === "mine" ? myPosts : allPosts;
+    const q = state.dashSearch.trim().toLowerCase();
+    if (q) {
+      visiblePosts = visiblePosts.filter((p) =>
+        (p.content || "").toLowerCase().includes(q) ||
+        (p.authorName || "").toLowerCase().includes(q) ||
+        (p.authorEmail || "").toLowerCase().includes(q)
+      );
+    }
+
+    const topSaved = [...allPosts]
+      .sort((a, b) => ((b.saves || []).length + (b.likes || []).length) - ((a.saves || []).length + (a.likes || []).length))
+      .slice(0, 3);
+
+    const renderAvatar = (name, photo) => {
+      if (photo) return `<img src="${escapeHtml(photo)}" alt="${escapeHtml(name || "User")}" referrerpolicy="no-referrer" />`;
+      return escapeHtml((name || "U").trim().charAt(0).toUpperCase());
+    };
+
+    const tabTitles = {
+      feed: { title: "Home Feed", desc: "Share formatted threads, emojis, and playbooks with everyone." },
+      saved: { title: "Saved", desc: "Posts from other members and yourself that you bookmarked." },
+      mine: { title: "My Posts", desc: "Everything you've published to the ChatLedger community." },
+      profile: { title: "Your Google Profile", desc: "Manage your authenticated Google session and community stats." }
+    };
+    const meta = tabTitles[state.dashTab] || tabTitles.feed;
+
+    const composerHtml = (state.dashTab === "feed" || state.dashTab === "mine") ? `
+      <div class="dash-composer">
+        <div class="thread-gutter">
+          <div class="user-avatar" style="width:40px; height:40px;">${renderAvatar(user.displayName || user.email, user.photoURL)}</div>
+          <div class="thread-line"></div>
+        </div>
+        <div>
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <strong style="font-size:14px;">${escapeHtml(user.displayName || user.email)}</strong>
+            <div class="segmented-control" style="padding:2px;">
+              <button type="button" class="seg-btn ${!state.composerPreview ? "active" : ""}" id="composerModeWrite" style="padding:4px 10px; font-size:12px;">Write</button>
+              <button type="button" class="seg-btn ${state.composerPreview ? "active" : ""}" id="composerModePreview" style="padding:4px 10px; font-size:12px;">Preview</button>
+            </div>
+          </div>
+
+          ${state.composerPreview
+            ? `<div class="composer-preview-box post-body">${state.composerText.trim() ? formatPostHtml(state.composerText) : '<span style="color:var(--ink-muted);">Nothing to preview yet...</span>'}</div>`
+            : `<textarea id="postComposerInput" class="composer-textarea" maxlength="600" placeholder="Start a thread... Format with **bold**, *italic*, \`code\`, > quote, or add emojis!">${escapeHtml(state.composerText)}</textarea>`
+          }
+
+          <div class="format-toolbar">
+            <div class="format-btn-group">
+              <button type="button" class="format-btn" data-fmt="bold" title="Bold (**text**)">B</button>
+              <button type="button" class="format-btn" data-fmt="italic" title="Italic (*text*)" style="font-style:italic;">I</button>
+              <button type="button" class="format-btn" data-fmt="strike" title="Strikethrough (~~text~~)" style="text-decoration:line-through;">S</button>
+              <button type="button" class="format-btn mono" data-fmt="code" title="Inline Code (\`code\`)">&lt;/&gt;</button>
+              <button type="button" class="format-btn" data-fmt="list" title="Bullet List (- item)">• List</button>
+              <button type="button" class="format-btn" data-fmt="quote" title="Quote (> text)">❝</button>
+              <button type="button" class="format-btn ${state.emojiOpen ? "active" : ""}" id="toggleEmojiBtn" title="Insert Emoji">😀 Emoji</button>
+            </div>
+
+            <div style="display:flex; align-items:center; gap:10px;">
+              <span id="composerCharCount" class="mono" style="font-size:11.5px; color:var(--ink-muted);">${state.composerText.length} / 600</span>
+              <button type="button" class="btn btn-primary btn-sm" id="publishPostBtn">Post Thread</button>
+            </div>
+
+            <div class="emoji-popover ${state.emojiOpen ? "open" : ""}" id="emojiPopover">
+              <div class="emoji-cat-tabs">
+                ${Object.keys(EMOJI_CATEGORIES).map((cat) => `
+                  <button type="button" class="emoji-cat-btn ${state.emojiCat === cat ? "active" : ""}" data-emoji-cat="${cat}">
+                    ${cat.charAt(0).toUpperCase() + cat.slice(1)}
+                  </button>
+                `).join("")}
+              </div>
+              <div class="emoji-grid">
+                ${EMOJI_CATEGORIES[state.emojiCat].map((em) => `
+                  <button type="button" class="emoji-btn" data-pick-emoji="${em}">${em}</button>
+                `).join("")}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    ` : "";
+
+    const feedBodyHtml = state.dashTab === "profile" ? `
+      <div style="padding:24px;">
+        <div class="account-hero-card">
+          <div class="account-hero-avatar">${renderAvatar(user.displayName || user.email, user.photoURL)}</div>
+          <div>
+            <strong style="font-size:20px; display:block;">${escapeHtml(user.displayName || "ChatLedger Member")}</strong>
+            <span style="font-size:13.5px; color:var(--ink-secondary);">${escapeHtml(user.email || "")}</span>
+            <div style="margin-top:6px;"><span class="thread-pill">✓ Google Authenticated · chat-ledger-21b02</span></div>
+          </div>
+        </div>
+        <div class="module-kpis" style="grid-template-columns:repeat(3,1fr);">
+          <div class="kpi-tile"><strong>${myPosts.length}</strong><span>Posts Created</span></div>
+          <div class="kpi-tile"><strong>${totalLikesReceived}</strong><span>Likes Received</span></div>
+          <div class="kpi-tile"><strong>${savedPosts.length}</strong><span>Posts Saved</span></div>
+        </div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:16px;">
+          <button type="button" class="btn btn-secondary" id="profileOpenDetailsBtn">View Full Firebase Details</button>
+          <button type="button" class="btn btn-signout" id="profileSignOutBtn">Sign out of Google</button>
+        </div>
+      </div>
+    ` : (visiblePosts.length === 0 ? `
+      <div class="dash-empty">
+        <div style="font-size:32px; margin-bottom:8px;">${state.dashTab === "saved" ? "🔖" : "💬"}</div>
+        <h3 style="font-size:19px; margin-bottom:6px;">
+          ${state.dashTab === "saved" ? "No saved posts yet" : (q ? "No matching posts found" : "No posts yet")}
+        </h3>
+        <p style="font-size:14px; color:var(--ink-muted); margin-bottom:16px;">
+          ${state.dashTab === "saved"
+            ? "Tap the Save button on any post in the Home Feed to collect it here."
+            : "Be the first to share a formatted update with emojis!"}
+        </p>
+        ${state.dashTab !== "feed" ? `<button type="button" class="btn btn-primary btn-sm" data-dash-tab="feed">Browse Home Feed →</button>` : ""}
+      </div>
+    ` : visiblePosts.map((post) => {
+      const likesArr = post.likes || [];
+      const savesArr = post.saves || [];
+      const commentsArr = post.comments || [];
+      const isLiked = likesArr.includes(user.uid);
+      const isSaved = savesArr.includes(user.uid);
+      const isMine = post.authorUid === user.uid;
+      const commentsOpen = Boolean(state.openComments[post.id]);
+      const handle = post.authorEmail ? "@" + post.authorEmail.split("@")[0] : "@member";
+
+      return `
+        <article class="thread-post" data-post-id="${escapeHtml(post.id)}">
+          <div class="thread-gutter">
+            <div class="user-avatar" style="width:40px; height:40px;">${renderAvatar(post.authorName, post.authorPhoto)}</div>
+            ${commentsOpen ? `<div class="thread-line"></div>` : ""}
+          </div>
+          <div style="min-width:0;">
+            <div class="post-head">
+              <div class="post-author-meta">
+                <span class="post-author-name">${escapeHtml(post.authorName || "Member")}</span>
+                <span class="post-author-handle">${escapeHtml(handle)}</span>
+                <span class="post-time">· ${formatRelativeTime(post.createdAtMs)}</span>
+              </div>
+              ${isMine ? `<button type="button" class="btn btn-ghost btn-sm" data-delete-post="${escapeHtml(post.id)}" style="padding:4px 8px; font-size:12px; color:var(--rose-600);">Delete</button>` : ""}
+            </div>
+
+            <div class="post-body">${formatPostHtml(post.content)}</div>
+
+            <div class="post-actions">
+              <button type="button" class="post-action-btn ${isLiked ? "liked" : ""}" data-like-post="${escapeHtml(post.id)}" title="Like post">
+                <span>${isLiked ? "❤️" : "🤍"}</span>
+                <span>${likesArr.length}</span>
+              </button>
+              <button type="button" class="post-action-btn" data-toggle-comments="${escapeHtml(post.id)}" title="Comment on post">
+                <span>💬</span>
+                <span>${commentsArr.length}</span>
+              </button>
+              <button type="button" class="post-action-btn ${isSaved ? "saved" : ""}" data-save-post="${escapeHtml(post.id)}" title="Save post to Saved screen">
+                <span>${isSaved ? "🔖 Saved" : "📑 Save"}</span>
+                <span class="mono">${savesArr.length}</span>
+              </button>
+            </div>
+
+            ${commentsOpen ? `
+              <div class="comments-drawer">
+                ${commentsArr.map((c) => `
+                  <div class="comment-item">
+                    <div class="user-avatar" style="width:28px; height:28px; font-size:11px;">${renderAvatar(c.authorName, c.authorPhoto)}</div>
+                    <div style="min-width:0; flex:1;">
+                      <div style="display:flex; justify-content:space-between; gap:8px; margin-bottom:2px;">
+                        <strong style="font-size:12.5px;">${escapeHtml(c.authorName || "Member")}</strong>
+                        <span style="font-size:11px; color:var(--ink-muted);">${formatRelativeTime(c.createdAtMs)}</span>
+                      </div>
+                      <div style="font-size:13px; color:var(--ink-primary);">${formatPostHtml(c.text)}</div>
+                    </div>
+                  </div>
+                `).join("")}
+                <form class="comment-form" data-comment-form="${escapeHtml(post.id)}">
+                  <input type="text" class="field-input" style="padding:8px 11px; font-size:13px;" placeholder="Reply to ${escapeHtml(post.authorName)}... (emojis welcome 😀)" required />
+                  <button type="submit" class="btn btn-primary btn-sm">Reply</button>
+                </form>
+              </div>
+            ` : ""}
+          </div>
+        </article>
+      `;
+    }).join(""));
+
+    container.innerHTML = `
+      <div class="container">
+        <div class="dash-layout">
+          <!-- Left Threads Navigation Rail -->
+          <aside class="dash-sidebar" aria-label="Dashboard Navigation">
+            <button type="button" class="dash-nav-btn ${state.dashTab === "feed" ? "active" : ""}" data-dash-tab="feed">
+              <span class="dash-nav-left"><span>🏠</span><span>Home Feed</span></span>
+              <span class="dash-badge">${allPosts.length}</span>
+            </button>
+            <button type="button" class="dash-nav-btn ${state.dashTab === "saved" ? "active" : ""}" data-dash-tab="saved">
+              <span class="dash-nav-left"><span>🔖</span><span>Saved</span></span>
+              <span class="dash-badge">${savedPosts.length}</span>
+            </button>
+            <button type="button" class="dash-nav-btn ${state.dashTab === "mine" ? "active" : ""}" data-dash-tab="mine">
+              <span class="dash-nav-left"><span>✍️</span><span>My Posts</span></span>
+              <span class="dash-badge">${myPosts.length}</span>
+            </button>
+            <button type="button" class="dash-nav-btn ${state.dashTab === "profile" ? "active" : ""}" data-dash-tab="profile">
+              <span class="dash-nav-left"><span>👤</span><span>Profile</span></span>
+            </button>
+            <hr style="border:none; border-top:1px solid var(--border-light); margin:6px 0;" />
+            <button type="button" class="btn btn-secondary btn-sm" id="dashBackLandingBtn" style="justify-content:flex-start;">← Back to Website</button>
+            <button type="button" class="btn btn-signout btn-sm" id="dashSidebarSignOutBtn" style="justify-content:flex-start;">Sign out</button>
+          </aside>
+
+          <!-- Center Threads Feed Column -->
+          <div class="dash-center-shell">
+            <div class="dash-feed-header">
+              <div>
+                <h2 style="font-size:20px;">${meta.title}</h2>
+                <p style="font-size:13px; color:var(--ink-secondary);">${meta.desc}</p>
+              </div>
+              <span class="cc-live-badge">${state.postsMode === "firestore" ? "● FIRESTORE LIVE" : "● SHARED PREVIEW"}</span>
+            </div>
+
+            ${state.dashTab !== "profile" ? `
+              <div class="dash-search-bar">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="color:var(--ink-muted);"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
+                <input id="dashSearchInput" class="dash-search-input" type="text" value="${escapeHtml(state.dashSearch)}" placeholder="Search posts, tags, or authors..." />
+              </div>
+            ` : ""}
+
+            ${composerHtml}
+            <div>${feedBodyHtml}</div>
+          </div>
+
+          <!-- Right Community Insights Rail -->
+          <aside class="dash-aside">
+            <div class="dash-widget">
+              <span class="section-kicker" style="margin-bottom:6px;">Sync Status</span>
+              <h4 style="font-size:15px; margin-bottom:6px;">
+                ${state.postsMode === "firestore" ? "Live Cloud Firestore Sync" : "Local Browser Shared Feed"}
+              </h4>
+              <p style="font-size:12.5px; color:var(--ink-secondary); line-height:1.55; margin-bottom:10px;">
+                ${state.postsMode === "firestore"
+                  ? "Connected to Firebase project chat-ledger-21b02. Posts, likes, comments, and saved counts sync across all users."
+                  : "Posts, likes, comments & saves work immediately here. Enable Cloud Firestore in Firebase project chat-ledger-21b02 to sync across different devices."}
+              </p>
+              ${state.postsMode !== "firestore" ? `<button type="button" class="btn btn-secondary btn-sm" id="firestoreHelpBtn" style="width:100%;">How to enable Firestore sync</button>` : ""}
+            </div>
+
+            <div class="dash-widget">
+              <span class="section-kicker" style="margin-bottom:8px;">Most Saved &amp; Liked</span>
+              <div style="display:flex; flex-direction:column; gap:10px;">
+                ${topSaved.map((tp) => `
+                  <button type="button" data-jump-post="${escapeHtml(tp.id)}" style="text-align:left; background:var(--bg-elevated); border:1px solid var(--border-light); border-radius:10px; padding:10px;">
+                    <div style="font-size:12px; font-weight:700; color:var(--ink-primary); margin-bottom:3px;">${escapeHtml(tp.authorName)}</div>
+                    <div style="font-size:12px; color:var(--ink-secondary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml((tp.content || "").replace(/[*_`>#~]/g, ""))}</div>
+                    <div style="font-size:11px; color:var(--ink-muted); margin-top:4px;">❤️ ${(tp.likes || []).length} · 💬 ${(tp.comments || []).length} · 🔖 ${(tp.saves || []).length}</div>
+                  </button>
+                `).join("")}
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    `;
+
+    // Wire Dashboard events cleanly
+    container.querySelectorAll("[data-dash-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.dashTab = btn.dataset.dashTab;
+        renderDashboard();
+      });
+    });
+
+    const backBtn = document.getElementById("dashBackLandingBtn");
+    if (backBtn) backBtn.addEventListener("click", navigateToLanding);
+    const sideOutBtn = document.getElementById("dashSidebarSignOutBtn");
+    if (sideOutBtn) sideOutBtn.addEventListener("click", handleSignOut);
+
+    const searchIn = document.getElementById("dashSearchInput");
+    if (searchIn) {
+      searchIn.addEventListener("input", (e) => {
+        state.dashSearch = e.target.value;
+        const caret = e.target.selectionStart;
+        renderDashboard();
+        const nextSearch = document.getElementById("dashSearchInput");
+        if (nextSearch) {
+          nextSearch.focus();
+          nextSearch.setSelectionRange(caret, caret);
+        }
+      });
+    }
+
+    const composerIn = document.getElementById("postComposerInput");
+    if (composerIn) {
+      composerIn.addEventListener("input", (e) => {
+        state.composerText = e.target.value;
+        updateComposerCount();
+      });
+      composerIn.addEventListener("keydown", (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+          e.preventDefault();
+          publishCommunityPost();
+        }
+      });
+    }
+
+    const writeTab = document.getElementById("composerModeWrite");
+    const prevTab = document.getElementById("composerModePreview");
+    if (writeTab) writeTab.addEventListener("click", () => { state.composerPreview = false; renderDashboard(); });
+    if (prevTab) prevTab.addEventListener("click", () => { state.composerPreview = true; state.emojiOpen = false; renderDashboard(); });
+
+    container.querySelectorAll("[data-fmt]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (state.composerPreview) {
+          state.composerPreview = false;
+          renderDashboard();
+        }
+        applyComposerFormat(btn.dataset.fmt);
+      });
+    });
+
+    const emojiBtn = document.getElementById("toggleEmojiBtn");
+    if (emojiBtn) {
+      emojiBtn.addEventListener("click", () => {
+        state.emojiOpen = !state.emojiOpen;
+        const pop = document.getElementById("emojiPopover");
+        if (pop) pop.classList.toggle("open", state.emojiOpen);
+        emojiBtn.classList.toggle("active", state.emojiOpen);
+      });
+    }
+
+    container.querySelectorAll("[data-emoji-cat]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.emojiCat = btn.dataset.emojiCat;
+        renderDashboard();
+      });
+    });
+
+    container.querySelectorAll("[data-pick-emoji]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (state.composerPreview) {
+          state.composerPreview = false;
+          renderDashboard();
+        }
+        insertComposerEmoji(btn.dataset.pickEmoji);
+      });
+    });
+
+    const pubBtn = document.getElementById("publishPostBtn");
+    if (pubBtn) pubBtn.addEventListener("click", publishCommunityPost);
+
+    container.querySelectorAll("[data-like-post]").forEach((btn) => {
+      btn.addEventListener("click", () => togglePostReaction(btn.dataset.likePost, "likes"));
+    });
+    container.querySelectorAll("[data-save-post]").forEach((btn) => {
+      btn.addEventListener("click", () => togglePostReaction(btn.dataset.savePost, "saves"));
+    });
+    container.querySelectorAll("[data-toggle-comments]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const pid = btn.dataset.toggleComments;
+        state.openComments[pid] = !state.openComments[pid];
+        renderDashboard();
+      });
+    });
+    container.querySelectorAll("[data-delete-post]").forEach((btn) => {
+      btn.addEventListener("click", () => deleteOwnPost(btn.dataset.deletePost));
+    });
+    container.querySelectorAll("[data-comment-form]").forEach((form) => {
+      form.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const input = form.querySelector("input");
+        addPostComment(form.dataset.commentForm, input.value);
+      });
+    });
+    container.querySelectorAll("[data-jump-post]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.dashTab = "feed";
+        state.openComments[btn.dataset.jumpPost] = true;
+        renderDashboard();
+      });
+    });
+
+    const profDet = document.getElementById("profileOpenDetailsBtn");
+    if (profDet) profDet.addEventListener("click", openAccountDetailsModal);
+    const profOut = document.getElementById("profileSignOutBtn");
+    if (profOut) profOut.addEventListener("click", handleSignOut);
+
+    const fsHelp = document.getElementById("firestoreHelpBtn");
+    if (fsHelp) {
+      fsHelp.addEventListener("click", () => {
+        openInfoModal(`
+          <span class="section-kicker">Firebase Firestore · chat-ledger-21b02</span>
+          <h3 style="font-size:22px; margin-bottom:10px;">Enable Real-Time Multi-User Posts</h3>
+          <p style="font-size:14px; color:var(--ink-secondary); margin-bottom:12px;">
+            In Firebase Console for <strong>chat-ledger-21b02</strong>, create a <strong>Firestore Database</strong> and set these rules so signed-in Google users can share posts, likes, comments, and saves:
+          </p>
+          <pre class="code-pre" style="border-radius:12px; font-size:12px;">rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /posts/{postId} {
+      allow read, write: if request.auth != null;
+    }
+  }
+}</pre>
+        `);
+      });
     }
   }
 
@@ -1150,11 +1986,15 @@
       </div>
 
       <div style="display:flex; gap:10px; flex-wrap:wrap;">
-        <button type="button" class="btn btn-secondary" style="flex:1;" data-close-modal>Continue to Workspace</button>
+        <button type="button" class="btn btn-primary" style="flex:1;" id="modalGoDashboardBtn">Open Dashboard →</button>
         <button type="button" class="btn btn-signout" id="modalSignOutBtn" style="flex:1;">Sign out of Google</button>
       </div>
     `;
     renderAvatarContent(document.getElementById("modalProfileAvatar"), user);
+    document.getElementById("modalGoDashboardBtn").addEventListener("click", () => {
+      closeAllModals();
+      navigateToDashboard("feed");
+    });
     document.getElementById("modalSignOutBtn").addEventListener("click", handleSignOut);
     openModal("accountModal");
   }
@@ -1167,6 +2007,7 @@
       state.currentUser = null;
       syncAuthUI();
       closeAllModals();
+      navigateToLanding();
       showToast("Signed out successfully.");
     } catch (err) {
       showToast("Sign out error: " + (err && err.message ? err.message : "Unknown error"));
@@ -1236,7 +2077,9 @@
       const cred = await firebase.auth().signInWithPopup(provider);
       state.currentUser = cred.user;
       syncAuthUI();
+      subscribeCommunityPosts();
       closeAllModals();
+      navigateToDashboard("feed");
       showToast(`Welcome, ${cred.user.displayName || cred.user.email}!`);
     } catch (err) {
       if (errBox) {
@@ -1387,7 +2230,9 @@
           state.currentUser = cred.user;
         }
         syncAuthUI();
+        subscribeCommunityPosts();
         closeAllModals();
+        navigateToDashboard("feed");
         showToast(`Signed in as ${state.currentUser.displayName || state.currentUser.email}`);
       } catch (err) {
         errBox.textContent = formatFirebaseError(err);
@@ -1468,7 +2313,9 @@
 
   // Command Search (Ctrl+K)
   const cmdItems = [
-    { label: "Shared Team Inbox (Hero Preview)", href: "#top", action: () => { state.ccTab = "inbox"; renderCommandCenter(); } },
+    { label: "Community Dashboard (Posts, Emoji & Saved)", href: "#dashboard", action: () => navigateToDashboard("feed") },
+    { label: "Saved Posts Screen (Dashboard)", href: "#dashboard", action: () => navigateToDashboard("saved") },
+    { label: "Shared Team Inbox (Hero Preview)", href: "#top", action: () => { navigateToLanding(); state.ccTab = "inbox"; renderCommandCenter(); } },
     { label: "8-Module Platform Explorer", href: "#platform" },
     { label: "Quote → Order → Tax Invoice ERP", href: "#erp-flow" },
     { label: "Integrations (Shopify, IndiaMART, MCP)", href: "#integrations" },
@@ -1523,8 +2370,18 @@
   });
 
   // Initial renders & Firebase session listener
+  state.posts = loadLocalPosts();
   initFirebaseAuth();
   syncAuthUI();
+
+  if (window.location.hash === "#dashboard") {
+    navigateToDashboard("feed");
+  }
+
+  ["headerDashboardBtn", "mobileDashboardBtn", "heroDashboardBtn"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("click", () => navigateToDashboard("feed"));
+  });
 
   ["headerUserChip", "mobileUserChip", "heroViewAccountBtn"].forEach((id) => {
     const el = document.getElementById(id);
