@@ -1187,6 +1187,7 @@
      10B. Threads-Style Community Dashboard (Posts, Emoji, Format, Saved)
      ------------------------------------------------------------------------ */
   function loadLocalPosts() {
+    if (state.community) return [];
     try {
       const raw = localStorage.getItem(POSTS_STORAGE_KEY);
       if (raw) {
@@ -1200,6 +1201,7 @@
   }
 
   function saveLocalPosts(posts) {
+    if (state.community) return;
     try {
       localStorage.setItem(POSTS_STORAGE_KEY, JSON.stringify(posts));
     } catch (e) {}
@@ -1225,6 +1227,8 @@
         return;
       }
       firestoreDb = db;
+      watchCommunities();
+      if (postsUnsubscribe) postsUnsubscribe();
     } catch (err) {
       state.postsMode = "local";
       if (state.activeView === "dashboard") renderDashboard();
@@ -1236,7 +1240,7 @@
         if (fromCache && isEmpty) return;
         state.postsMode = "firestore";
         state.firestoreError = "";
-        if (isEmpty && !subscribeCommunityPosts._seeded) {
+        if (isEmpty && !state.community && !subscribeCommunityPosts._seeded) {
           subscribeCommunityPosts._seeded = true;
           Promise.all(
             DEFAULT_COMMUNITY_POSTS.map((p) => bridge.setPost(p))
@@ -1257,6 +1261,91 @@
         if (state.activeView === "dashboard") renderDashboard();
       }
     );
+  }
+
+  /* Communities */
+  let communitiesUnsubscribe = null;
+  function watchCommunities() {
+    if (communitiesUnsubscribe) return;
+    communitiesUnsubscribe = window.CHATLEDGER_FIRESTORE.subscribeCommunities(
+      (list) => { state.communities = list; if (state.activeView === "dashboard") renderDashboard(); },
+      (err) => { communitiesUnsubscribe = null; showToast("Communities unavailable: " + err.code); }
+    );
+  }
+
+  function openCommunity(c) {
+    if (postsUnsubscribe) { postsUnsubscribe(); postsUnsubscribe = null; }
+    state.community = c;
+    state.posts = [];
+    state.dashSearch = "";
+    window.CHATLEDGER_FIRESTORE.setScope(c ? c.id : null);
+    subscribeCommunityPosts();
+    renderDashboard();
+  }
+
+  async function communityAction(kind, id) {
+    const user = state.currentUser;
+    const db = window.CHATLEDGER_FIRESTORE;
+    if (!communitiesUnsubscribe) return showToast("Database not connected yet.");
+    const c = (state.communities || []).find((x) => x.id === id);
+    try {
+      if (kind === "create") {
+        const name = (state.newName || "").trim();
+        if (!name) return showToast("Enter a community name.");
+        await db.createCommunity({
+          id: "com-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+          name: name.slice(0, 50), description: (state.newDesc || "").trim().slice(0, 160),
+          ownerUid: user.uid, members: [user.uid], createdAtMs: Date.now()
+        });
+        state.newName = state.newDesc = "";
+        renderDashboard();
+      } else if (kind === "open") {
+        state.dashTab = "feed";
+        openCommunity(c);
+      } else {
+        await db.setMember(id, user.uid, kind === "join");
+      }
+    } catch (err) { showToast("Community action failed: " + (err.code || "error")); }
+  }
+
+  function communitiesHtml() {
+    const uid = state.currentUser.uid;
+    const all = state.communities || [];
+    const card = (c, joined) => `
+      <div class="com-card">
+        <div><strong>${escapeHtml(c.name)}</strong><div class="com-meta">${escapeHtml(c.description || "")}</div><div class="com-meta">${c.members.length} member(s)</div></div>
+        <div class="com-actions">${joined
+          ? `<button type="button" class="btn btn-primary btn-sm" data-com="open" data-id="${escapeHtml(c.id)}">Open</button>${c.ownerUid === uid ? "" : `<button type="button" class="btn btn-ghost btn-sm" data-com="leave" data-id="${escapeHtml(c.id)}">Leave</button>`}`
+          : `<button type="button" class="btn btn-primary btn-sm" data-com="join" data-id="${escapeHtml(c.id)}">Join</button>`}</div>
+      </div>`;
+    const mine = all.filter((c) => c.members.includes(uid));
+    const others = all.filter((c) => !c.members.includes(uid));
+    return `<div class="com-wrap">
+      <h4>Create a community</h4>
+      <input class="field-input" data-com-field="newName" maxlength="50" placeholder="Community name" value="${escapeHtml(state.newName || "")}">
+      <input class="field-input" data-com-field="newDesc" maxlength="160" placeholder="What is it about?" value="${escapeHtml(state.newDesc || "")}">
+      <button type="button" class="btn btn-primary btn-sm" data-com="create">Create community</button>
+      <h4>My communities</h4>${mine.map((c) => card(c, true)).join("") || '<div class="com-meta">You have not joined any yet.</div>'}
+      <h4>Discover</h4>${others.map((c) => card(c, false)).join("") || '<div class="com-meta">Nothing new to join.</div>'}
+    </div>`;
+  }
+
+  /* Rich composer: the editor shows formatting, posts are still stored as markdown */
+  function toMarkdown(root) {
+    const marks = { B: "**", STRONG: "**", I: "*", EM: "*", S: "~~", STRIKE: "~~", DEL: "~~", CODE: "`" };
+    const walk = (node) => {
+      if (node.nodeType === 3) return node.nodeValue.replace(/\u00a0/g, " ");
+      const tag = node.nodeName;
+      if (tag === "BR") return "\n";
+      const inner = Array.from(node.childNodes).map(walk).join("");
+      if (marks[tag]) return inner.split("\n").map((l) => l.replace(/^(\s*)(.*?)(\s*)$/, (m, a, t, b) => t ? a + marks[tag] + t + marks[tag] + b : m)).join("\n");
+      const lines = (prefix) => "\n" + inner.replace(/^\n+|\n+$/g, "").split("\n").map((l) => prefix + l).join("\n") + "\n";
+      if (tag === "LI") return lines("- ");
+      if (tag === "BLOCKQUOTE") return lines("> ");
+      if (tag === "DIV" || tag === "P" || tag === "UL") return "\n" + inner.replace(/\n$/, "") + "\n";
+      return inner;
+    };
+    return Array.from(root.childNodes).map(walk).join("").replace(/\n{2,}(?=- |> )/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   }
 
   function formatRelativeTime(ms) {
@@ -1345,55 +1434,27 @@
   }
 
   function applyComposerFormat(kind) {
-    const ta = document.getElementById("postComposerInput");
-    if (!ta) return;
-    const start = ta.selectionStart || 0;
-    const end = ta.selectionEnd || 0;
-    const val = ta.value;
-    const selected = val.slice(start, end);
-    let replacement = selected;
-    let cursorOffset = 0;
-
-    if (kind === "bold") {
-      replacement = `**${selected || "bold text"}**`;
-      cursorOffset = selected ? replacement.length : 2;
-    } else if (kind === "italic") {
-      replacement = `*${selected || "italic text"}*`;
-      cursorOffset = selected ? replacement.length : 1;
-    } else if (kind === "strike") {
-      replacement = `~~${selected || "strikethrough"}~~`;
-      cursorOffset = selected ? replacement.length : 2;
-    } else if (kind === "code") {
-      replacement = `\`${selected || "code"}\``;
-      cursorOffset = selected ? replacement.length : 1;
-    } else if (kind === "list") {
-      const lines = (selected || "List item").split("\n").map((l) => (l.startsWith("- ") ? l : `- ${l}`)).join("\n");
-      replacement = (start > 0 && val[start - 1] !== "\n" ? "\n" : "") + lines;
-      cursorOffset = replacement.length;
+    const ed = document.getElementById("postComposerInput");
+    if (!ed) return;
+    ed.focus();
+    if (kind === "code") {
+      const text = String(window.getSelection()) || "code";
+      document.execCommand("insertHTML", false, `<code>${escapeHtml(text)}</code>&nbsp;`);
     } else if (kind === "quote") {
-      const lines = (selected || "Highlighted quote").split("\n").map((l) => (l.startsWith("> ") ? l : `> ${l}`)).join("\n");
-      replacement = (start > 0 && val[start - 1] !== "\n" ? "\n" : "") + lines;
-      cursorOffset = replacement.length;
+      document.execCommand("formatBlock", false, "blockquote");
+    } else {
+      document.execCommand({ bold: "bold", italic: "italic", strike: "strikeThrough", list: "insertUnorderedList" }[kind]);
     }
-
-    ta.value = val.slice(0, start) + replacement + val.slice(end);
-    state.composerText = ta.value;
-    ta.focus();
-    const pos = selected ? start + replacement.length : start + cursorOffset;
-    ta.setSelectionRange(pos, selected ? pos : pos + (kind === "bold" ? 9 : kind === "italic" ? 11 : kind === "strike" ? 13 : kind === "code" ? 4 : 0));
+    state.composerText = toMarkdown(ed);
     updateComposerCount();
   }
 
   function insertComposerEmoji(emoji) {
-    const ta = document.getElementById("postComposerInput");
-    if (!ta) return;
-    const start = ta.selectionStart || ta.value.length;
-    const end = ta.selectionEnd || ta.value.length;
-    ta.value = ta.value.slice(0, start) + emoji + ta.value.slice(end);
-    state.composerText = ta.value;
-    ta.focus();
-    const pos = start + emoji.length;
-    ta.setSelectionRange(pos, pos);
+    const ed = document.getElementById("postComposerInput");
+    if (!ed) return;
+    ed.focus();
+    document.execCommand("insertText", false, emoji);
+    state.composerText = toMarkdown(ed);
     updateComposerCount();
   }
 
@@ -1406,6 +1467,7 @@
     const user = state.currentUser;
     if (!user) return;
     const text = state.composerText.trim();
+    if (text.length > 600) return showToast("Posts are limited to 600 characters.");
     if (!text) {
       showToast("Write something before posting.");
       return;
@@ -1438,7 +1500,7 @@
         showToast("Could not sync post: " + ((err && err.code) || "error"));
       }
     } else {
-      showToast("Post published!");
+      showToast("Saved on this device only: database not connected.");
     }
   }
 
@@ -1520,6 +1582,7 @@
   function renderDashboard() {
     const container = document.getElementById("dashboardView");
     if (!container) return;
+    const wasTyping = document.activeElement && document.activeElement.id === "postComposerInput";
     const user = state.currentUser;
 
     if (!user) {
@@ -1572,7 +1635,9 @@
       mine: { title: "My Posts", desc: "Everything you've published to the ChatLedger community." },
       profile: { title: "Your Google Profile", desc: "Manage your authenticated Google session and community stats." }
     };
-    const meta = tabTitles[state.dashTab] || tabTitles.feed;
+    const meta = state.dashTab === "communities" ? { title: "Communities", sub: "Create or join a group." }
+      : state.community ? { title: state.community.name, sub: "Only members see these posts." }
+      : tabTitles[state.dashTab] || tabTitles.feed;
 
     const composerHtml = (state.dashTab === "feed" || state.dashTab === "mine") ? `
       <div class="dash-composer">
@@ -1591,7 +1656,7 @@
 
           ${state.composerPreview
             ? `<div class="composer-preview-box post-body">${state.composerText.trim() ? formatPostHtml(state.composerText) : '<span style="color:var(--ink-muted);">Nothing to preview yet...</span>'}</div>`
-            : `<textarea id="postComposerInput" class="composer-textarea" maxlength="600" placeholder="Start a thread... Format with **bold**, *italic*, \`code\`, > quote, or add emojis!">${escapeHtml(state.composerText)}</textarea>`
+            : `<div id="postComposerInput" class="composer-textarea post-body" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="Start a thread...">${state.composerText ? formatPostHtml(state.composerText) : ""}</div>`
           }
 
           <div class="format-toolbar">
@@ -1629,7 +1694,7 @@
       </div>
     ` : "";
 
-    const feedBodyHtml = state.dashTab === "profile" ? `
+    const feedBodyHtml = state.dashTab === "communities" ? communitiesHtml() : state.dashTab === "profile" ? `
       <div style="padding:24px;">
         <div class="account-hero-card">
           <div class="account-hero-avatar">${renderAvatar(user.displayName || user.email, user.photoURL)}</div>
@@ -1717,6 +1782,7 @@
                         <span style="font-size:11px; color:var(--ink-muted);">${formatRelativeTime(c.createdAtMs)}</span>
                       </div>
                       <div style="font-size:13px; color:var(--ink-primary);">${formatPostHtml(c.text)}</div>
+                        <button type="button" class="comment-like ${(c.likes || []).includes(user.uid) ? "liked" : ""}" data-like-comment="${escapeHtml(c.id)}" data-post="${escapeHtml(post.id)}">${(c.likes || []).includes(user.uid) ? "❤️" : "🤍"} ${(c.likes || []).length}</button>
                     </div>
                   </div>
                 `).join("")}
@@ -1748,6 +1814,7 @@
               <span class="dash-nav-left"><span>✍️</span><span>My Posts</span></span>
               <span class="dash-badge">${myPosts.length}</span>
             </button>
+            <button type="button" class="dash-nav-btn ${state.dashTab === "communities" || state.community ? "active" : ""}" data-dash-tab="communities"><span>👥 Communities</span></button>
             <button type="button" class="dash-nav-btn ${state.dashTab === "profile" ? "active" : ""}" data-dash-tab="profile">
               <span class="dash-nav-left"><span>👤</span><span>Profile</span></span>
             </button>
@@ -1765,7 +1832,7 @@
               </div>
             </div>
 
-            ${state.dashTab !== "profile" ? `
+            ${state.dashTab !== "profile" && state.dashTab !== "communities" ? `
               <div class="dash-search-bar">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="color:var(--ink-muted);"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
                 <input id="dashSearchInput" class="dash-search-input" type="text" value="${escapeHtml(state.dashSearch)}" placeholder="Search posts, tags, or authors..." />
@@ -1796,8 +1863,17 @@
     `;
 
     // Wire Dashboard events cleanly
+    container.querySelectorAll("[data-com]").forEach((btn) => btn.addEventListener("click", () => communityAction(btn.dataset.com, btn.dataset.id)));
+    container.querySelectorAll("[data-com-field]").forEach((el) => el.addEventListener("input", () => { state[el.dataset.comField] = el.value; }));
+    container.querySelectorAll("[data-like-comment]").forEach((btn) => btn.addEventListener("click", async () => {
+      try { await window.CHATLEDGER_FIRESTORE.toggleCommentLike(btn.dataset.post, btn.dataset.likeComment, user.uid); }
+      catch (err) { showToast("Could not like reply: " + (err.code || "error")); }
+    }));
+    container.querySelectorAll("[data-fmt]").forEach((btn) => btn.addEventListener("mousedown", (e) => e.preventDefault()));
+
     container.querySelectorAll("[data-dash-tab]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        if (state.community) openCommunity(null);
         state.dashTab = btn.dataset.dashTab;
         renderDashboard();
       });
@@ -1823,9 +1899,10 @@
     }
 
     const composerIn = document.getElementById("postComposerInput");
+    if (composerIn && wasTyping) { composerIn.focus(); const sel = window.getSelection(); sel.selectAllChildren(composerIn); sel.collapseToEnd(); }
     if (composerIn) {
       composerIn.addEventListener("input", (e) => {
-        state.composerText = e.target.value;
+        state.composerText = toMarkdown(e.currentTarget);
         updateComposerCount();
       });
       composerIn.addEventListener("keydown", (e) => {

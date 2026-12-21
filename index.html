@@ -799,7 +799,7 @@
     import { getAuth } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
     import {
       getFirestore, collection, doc, setDoc, updateDoc, deleteDoc,
-      getDocsFromServer, onSnapshot, query, orderBy, limit, arrayUnion, arrayRemove
+      getDocsFromServer, runTransaction, onSnapshot, query, orderBy, limit, arrayUnion, arrayRemove
     } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
     let activeDb = null;
@@ -814,10 +814,12 @@
         try {
           candidate = getFirestore(app, dbId);
           await getDocsFromServer(query(collection(candidate, "posts"), limit(1)));
+          console.log("[ChatLedger] Firestore connected: " + dbId);
           activeDb = candidate;
           return activeDb;
         } catch (err) {
           const code = (err && err.code) || "";
+          console.error("[ChatLedger] Firestore database '" + dbId + "' failed:", code, err && err.message);
           if (code === "permission-denied" && candidate) {
             activeDb = candidate;
             return activeDb;
@@ -827,13 +829,37 @@
       return null;
     }
 
+    let scope = null; // community id, or null for the public feed
+    const path = () => (scope ? ["communities", scope, "posts"] : ["posts"]);
+    const ref = (id) => doc(activeDb, ...path(), id);
+
     window.CHATLEDGER_FIRESTORE = {
+      setScope(id) { scope = id; },
+      subscribeCommunities(cb, onError) {
+        return onSnapshot(collection(activeDb, "communities"),
+          (snap) => cb(snap.docs.map((d) => Object.assign({ id: d.id }, d.data()))), onError);
+      },
+      createCommunity(c) { return setDoc(doc(activeDb, "communities", c.id), c); },
+      setMember(id, uid, join) {
+        return updateDoc(doc(activeDb, "communities", id), { members: join ? arrayUnion(uid) : arrayRemove(uid) });
+      },
+      toggleCommentLike(postId, commentId, uid) {
+        return runTransaction(activeDb, async (tx) => {
+          const snap = await tx.get(ref(postId));
+          const comments = (snap.data().comments || []).map((c) => {
+            if (c.id !== commentId) return c;
+            const likes = c.likes || [];
+            return { ...c, likes: likes.includes(uid) ? likes.filter((x) => x !== uid) : [...likes, uid] };
+          });
+          tx.update(ref(postId), { comments });
+        });
+      },
       async connect(appCompat) {
         return resolveDb(appCompat);
       },
       subscribePosts(onUpdate, onError) {
         if (!activeDb) return () => {};
-        const q = query(collection(activeDb, "posts"), orderBy("createdAtMs", "desc"));
+        const q = query(collection(activeDb, ...path()), orderBy("createdAtMs", "desc"));
         return onSnapshot(
           q,
           (snap) => {
@@ -845,23 +871,23 @@
       },
       async setPost(post) {
         if (!activeDb) throw new Error("firestore-not-connected");
-        await setDoc(doc(activeDb, "posts", post.id), post);
+        await setDoc(ref(post.id), post);
       },
       async toggleReaction(postId, field, uid, shouldAdd) {
         if (!activeDb) throw new Error("firestore-not-connected");
-        await updateDoc(doc(activeDb, "posts", postId), {
+        await updateDoc(ref(postId), {
           [field]: shouldAdd ? arrayUnion(uid) : arrayRemove(uid)
         });
       },
       async addComment(postId, comment) {
         if (!activeDb) throw new Error("firestore-not-connected");
-        await updateDoc(doc(activeDb, "posts", postId), {
+        await updateDoc(ref(postId), {
           comments: arrayUnion(comment)
         });
       },
       async deletePost(postId) {
         if (!activeDb) throw new Error("firestore-not-connected");
-        await deleteDoc(doc(activeDb, "posts", postId));
+        await deleteDoc(ref(postId));
       }
     };
 
