@@ -1,58 +1,159 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ChatLedger — Posts and Communities</title>
-<script>if (location.hash === "#dashboard") location.replace("app.html");</script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ChatLedger — Posts and Communities</title>
+  
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cdefs%3E%3ClinearGradient id='rim' x1='4' y1='4' x2='44' y2='44' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0%25' stop-color='%2334d399'/%3E%3Cstop offset='50%25' stop-color='%2306b6d4'/%3E%3Cstop offset='100%25' stop-color='%236366f1'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M24 3L42 13.5V30.5L24 41L13.5 34.8L6 40.5L8.2 31.2L6 29.9V13.5L24 3Z' fill='%230b1120' stroke='url(%23rim)' stroke-width='2.4' stroke-linejoin='round'/%3E%3Cpath d='M32.5 17.5A10 10 0 1 0 32.5 29.5' stroke='%2334d399' stroke-width='4' stroke-linecap='round' fill='none'/%3E%3Cpath d='M22 14.5V27.5H33.5' stroke='%23ffffff' stroke-width='3.6' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3Cpath d='M33.5 12L35 15.2L38.2 16.7L35 18.2L33.5 21.4L32 18.2L28.8 16.7L32 15.2Z' fill='%2338bdf8'/%3E%3C/svg%3E" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('chatledger-theme');
+        var theme = saved || (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        if (theme === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
 <style>
-:root{color-scheme:light dark;--bg:#f8fafc;--card:#fff;--ink:#0f172a;--mute:#526075;--line:#e2e8f0;--green:#047857}
-@media(prefers-color-scheme:dark){:root{--bg:#080d18;--card:#111a2e;--ink:#f1f5f9;--mute:#a7b4c8;--line:#24304a}}
-*{box-sizing:border-box;margin:0}html{scroll-behavior:smooth}
-body{font:16px/1.6 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
-header,section,footer{max-width:1040px;margin:auto;padding:20px}
-header{display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between}
-nav{display:flex;gap:18px;align-items:center}nav a{color:var(--mute);text-decoration:none}
-.b{display:inline-block;background:var(--green);color:#fff!important;padding:11px 22px;border-radius:10px;font-weight:600;text-decoration:none}
-.hero{text-align:center;padding:72px 20px}h1{font-size:clamp(32px,6vw,54px);line-height:1.15;margin-bottom:18px}
-.hero p{color:var(--mute);max-width:560px;margin:0 auto 28px}h2{text-align:center;margin-bottom:24px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
-article{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px}article p{color:var(--mute)}
-footer{text-align:center;color:var(--mute);font-size:14px}
-
-header.top{position:sticky;top:0;z-index:5;max-width:none;backdrop-filter:blur(12px);background:color-mix(in srgb,var(--bg) 80%,transparent);border-bottom:1px solid var(--line);padding:14px max(20px,calc(50% - 500px))}
-body{background-image:radial-gradient(900px 420px at 50% -80px,rgba(16,185,129,.18),transparent);background-repeat:no-repeat}
-section{padding-block:56px;scroll-margin-top:70px}
-.b,article,details,nav a,.mock div{transition:transform .25s,box-shadow .25s,border-color .25s,color .25s}
-.b:hover{transform:translateY(-2px);box-shadow:0 10px 24px rgba(4,120,87,.35)}
-article:hover{transform:translateY(-5px);border-color:var(--green);box-shadow:0 14px 30px rgba(0,0,0,.12)}
-nav a:hover{color:var(--ink)}
-.tag{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:4px 14px;margin-bottom:18px;font-size:13px;color:var(--mute)}
-.mock{max-width:620px;margin:48px auto 0;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;text-align:left;box-shadow:0 30px 60px rgba(0,0,0,.18)}
-.mock small{color:var(--mute)}.mock div{border-bottom:1px solid var(--line);padding:12px 4px}.mock div:last-child{border:0}
-details{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 20px;margin-bottom:10px}
-summary{cursor:pointer;font-weight:600}details p{color:var(--mute);margin-top:8px}
-.js .rv{opacity:0;transform:translateY(24px);transition:opacity .6s,transform .6s}.js .rv.in{opacity:1;transform:none}
-@media(max-width:620px){nav a:not(.b){display:none}}
-@media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}.js .rv{opacity:1;transform:none}}
+.info{background:var(--bg-elevated);border:1px solid var(--border-light);border-radius:16px;padding:22px;transition:transform .25s,box-shadow .25s}
+article{background:var(--bg-elevated);border:1px solid var(--border-light);border-radius:16px;padding:22px;transition:transform .25s,box-shadow .25s}
+article:hover{transform:translateY(-5px);box-shadow:0 14px 30px rgba(0,0,0,.12)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px}
+details{background:var(--bg-elevated);border:1px solid var(--border-light);border-radius:12px;padding:16px 20px;margin:0 auto 10px;max-width:760px}
+summary{cursor:pointer;font-weight:600}.info>div{padding:12px 0;border-bottom:1px solid var(--border-light)}
 </style>
 </head>
 <body>
-<header class="top"><strong>ChatLedger</strong><nav><a href="#features">Features</a><a href="#how">How it works</a><a href="#uses">Who it’s for</a><a href="#faq">FAQ</a><a class="b" href="app.html" target="_blank" rel="noopener">Log in</a></nav></header>
-<section class="hero"><span class="tag">Posts · Communities · Conversations</span><h1>Share posts.<br>Build your community.</h1><p>ChatLedger is an app for writing text posts and talking with people in your own communities.</p><a class="b" href="app.html" target="_blank" rel="noopener">Open the app</a><div class="mock" aria-label="Example of the app"><small>Example preview</small><div><strong>Meera</strong> <small>in Design Club</small><p>Sharing this week’s sketches. <strong>Feedback welcome!</strong> 🎨</p><small>❤️ 12 · 💬 4 · 🔖 3</small></div><div><strong>Arjun</strong> <small>replied</small><p>The second one is my favourite 👌</p><small>❤️ 5</small></div></div></section>
-<section id="features"><h2>What you can do</h2><div class="grid"><article><div>📝</div><h3>Text posts</h3><p>Write with bold, italic, lists, quotes and emojis.</p></article><article><div>👥</div><h3>Communities</h3><p>Create a group or join one. Only members see its posts.</p></article><article><div>💬</div><h3>Replies and likes</h3><p>Reply to posts and like both posts and replies.</p></article><article><div>🔖</div><h3>Saved posts</h3><p>Keep useful posts in your own list.</p></article><article><div>⚡</div><h3>Live updates</h3><p>New posts appear without refreshing.</p></article><article><div>🔐</div><h3>Google sign-in</h3><p>No new password to remember.</p></article></div></section>
-<section id="how"><h2>How it works</h2><div class="grid"><article><h3>1. Sign in</h3><p>Use your Google account.</p></article><article><h3>2. Join or create</h3><p>Find a community under Discover, or start your own.</p></article><article><h3>3. Start posting</h3><p>Share a thread and reply to others.</p></article></div></section>
-<section id="uses"><h2>Who it’s for</h2><div class="grid"><article><h3>Students</h3><p>Share notes and questions with your class or study group.</p></article><article><h3>Teams</h3><p>Keep updates and replies together in one place.</p></article><article><h3>Clubs and hobbies</h3><p>Gather people around what you enjoy.</p></article><article><h3>Local groups</h3><p>Post announcements your neighbours can reply to.</p></article></div></section>
-<section id="guidelines"><h2>Community guidelines</h2><div class="grid"><article><h3>Be respectful</h3><p>Disagree with ideas, not people.</p></article><article><h3>Stay on topic</h3><p>Post in the community where it fits.</p></article><article><h3>Protect privacy</h3><p>Don’t share anyone’s personal details without permission.</p></article></div></section>
-<section id="faq"><h2>Frequently asked questions</h2><details><summary>Who can see my posts?</summary><p>Home Feed posts are visible to signed-in users. Community posts are visible to members. Anyone signed in can join a community.</p></details><details><summary>How do I create a community?</summary><p>Open Communities in the app, enter a name and description, then select Create community.</p></details><details><summary>Can I delete my post?</summary><p>Yes. Use Delete on your own post.</p></details><details><summary>Do I need a password?</summary><p>No. You sign in with your Google account.</p></details></section>
-<section class="hero"><a class="b" href="app.html" target="_blank" rel="noopener">Get started</a></section>
-<footer>© 2026 ChatLedger</footer>
+<div class="top-announcement"><span><strong>ChatLedger Community</strong> · Text posts, replies and communities in one place.</span></div>
+<header class="site-header"><div class="container header-inner">
+<a href="#top" class="brand-mark" aria-label="ChatLedger Home">
+        <span class="brand-icon" aria-hidden="true">
+          <svg width="42" height="42" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="clHexBase" x1="6" y1="4" x2="42" y2="44" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#0f172a" />
+                <stop offset="55%" stop-color="#091a24" />
+                <stop offset="100%" stop-color="#17193b" />
+              </linearGradient>
+              <linearGradient id="clHexRim" x1="6" y1="4" x2="42" y2="44" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#34d399" />
+                <stop offset="50%" stop-color="#06b6d4" />
+                <stop offset="100%" stop-color="#818cf8" />
+              </linearGradient>
+              <linearGradient id="clRibbonC" x1="12" y1="13" x2="31" y2="34" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#34d399" />
+                <stop offset="100%" stop-color="#059669" />
+              </linearGradient>
+              <linearGradient id="clRibbonL" x1="21" y1="14" x2="35" y2="30" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#ffffff" />
+                <stop offset="100%" stop-color="#c7d2fe" />
+              </linearGradient>
+            </defs>
+            <!-- Faceted Hex-Crest Chat Shield -->
+            <path d="M24 3.5L41.5 13.5V30.5L24 40.5L13.6 34.6L5.8 40.8L8.1 31.4L6.5 30.5V13.5L24 3.5Z" fill="url(#clHexBase)" stroke="url(#clHexRim)" stroke-width="2.1" stroke-linejoin="round" />
+            <!-- Subtle Isometric Prism Facet -->
+            <path d="M24 4.8L40.2 14.1L24 23.2L7.8 14.1L24 4.8Z" fill="rgba(255,255,255,0.06)" />
+            <!-- Interlocking Ribbon 1: Emerald 'C' Chat Loop -->
+            <path d="M31.6 16.9A9.6 9.6 0 1 0 30.8 30.2" stroke="url(#clRibbonC)" stroke-width="4.2" stroke-linecap="round" />
+            <!-- Woven Shadow Cutout for Over/Under Depth -->
+            <path d="M21.8 14.5V27.4H33.2" stroke="#0b1322" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round" />
+            <!-- Interlocking Ribbon 2: Crystalline 'L' Ledger Blade -->
+            <path d="M21.8 14.5V27.4H33.2" stroke="url(#clRibbonL)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
+            <!-- Precision 4-Point Spark Node -->
+            <path d="M33.6 11.4L34.9 14.3L37.8 15.6L34.9 16.9L33.6 19.8L32.3 16.9L29.4 15.6L32.3 14.3Z" fill="#38bdf8" />
+          </svg>
+        </span>
+        <span class="brand-wordmark">Chat<em>Ledger</em></span>
+        <span class="brand-tag">Community</span>
+      </a>
+<nav class="nav-links" aria-label="Primary Navigation"><a href="#features" class="nav-link">Features</a><a href="#how" class="nav-link">How it works</a><a href="#uses" class="nav-link">Who it’s for</a><a href="#guidelines" class="nav-link">Guidelines</a><a href="#faq" class="nav-link">FAQ</a></nav>
+<div class="header-actions"><button type="button" class="theme-toggle-btn" id="themeToggleBtn" aria-label="Toggle dark mode" title="Toggle light/dark mode">
+          <svg id="themeIconSun" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="display:none;">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg id="themeIconMoon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+          </svg>
+        </button><a class="btn btn-ghost btn-sm" href="app.html" target="_blank" rel="noopener">Log in</a><a class="btn btn-primary btn-sm" href="app.html" target="_blank" rel="noopener">Dashboard</a></div>
+</div></header>
+<main id="top">
+<section class="hero-section"><div class="container hero-grid">
+<div>
+<div class="eyebrow-pill"><span class="pulse-dot"></span><span>Posts · Communities · Conversations</span></div>
+<h1 class="hero-title">Share your ideas and <span class="accent-gradient">build your community.</span></h1>
+<p class="hero-subtitle">Write formatted text posts, reply and react, and create communities where members talk together.</p>
+<div class="hero-ctas"><a class="btn btn-primary btn-lg" href="app.html" target="_blank" rel="noopener">Get started</a><a class="btn btn-secondary btn-lg" href="#features">See features</a></div>
+</div>
+<div class="info"><small>Example preview</small><div><strong>Meera</strong> <small>in Design Club</small><p>Sharing this week’s sketches. <strong>Feedback welcome!</strong> 🎨</p><small>❤️ 12 · 💬 4 · 🔖 3</small></div><div><strong>Arjun</strong> <small>replied</small><p>The second one is my favourite 👌</p><small>❤️ 5</small></div></div>
+</div></section>
+<section class="section section-surface" id="features"><div class="container"><div class="section-head centered"><span class="section-kicker">Features</span><h2 class="section-title">What you can do</h2></div><div class="grid"><article><div>📝</div><h3>Text posts</h3><p>Write with bold, italic, lists, quotes and emojis.</p></article><article><div>👥</div><h3>Communities</h3><p>Create a group or join one. Only members see its posts.</p></article><article><div>💬</div><h3>Replies and likes</h3><p>Reply to posts and like both posts and replies.</p></article><article><div>🔖</div><h3>Saved posts</h3><p>Keep useful posts in your own list.</p></article><article><div>⚡</div><h3>Live updates</h3><p>New posts appear without refreshing.</p></article><article><div>🔐</div><h3>Google sign-in</h3><p>No new password to remember.</p></article></div></div></section>
+<section class="section" id="how"><div class="container"><div class="section-head centered"><span class="section-kicker">Getting started</span><h2 class="section-title">How it works</h2></div><div class="grid"><article><h3>1. Sign in</h3><p>Use your Google account.</p></article><article><h3>2. Join or create</h3><p>Find a community under Discover, or start your own.</p></article><article><h3>3. Start posting</h3><p>Share a thread and reply to others.</p></article></div></div></section>
+<section class="section section-surface" id="uses"><div class="container"><div class="section-head centered"><span class="section-kicker">For everyone</span><h2 class="section-title">Who it’s for</h2></div><div class="grid"><article><h3>Students</h3><p>Share notes and questions with your class or study group.</p></article><article><h3>Teams</h3><p>Keep updates and replies together in one place.</p></article><article><h3>Clubs and hobbies</h3><p>Gather people around what you enjoy.</p></article><article><h3>Local groups</h3><p>Post announcements your neighbours can reply to.</p></article></div></div></section>
+<section class="section" id="guidelines"><div class="container"><div class="section-head centered"><span class="section-kicker">Play fair</span><h2 class="section-title">Community guidelines</h2></div><div class="grid"><article><h3>Be respectful</h3><p>Disagree with ideas, not people.</p></article><article><h3>Stay on topic</h3><p>Post in the community where it fits.</p></article><article><h3>Protect privacy</h3><p>Don’t share anyone’s personal details without permission.</p></article></div></div></section>
+<section class="section section-surface" id="faq"><div class="container"><div class="section-head centered"><span class="section-kicker">Questions &amp; Answers</span><h2 class="section-title">Frequently asked questions</h2></div><details><summary>Who can see my posts?</summary><p>Home Feed posts are visible to signed-in users. Community posts are visible to members. Anyone signed in can join a community.</p></details><details><summary>How do I create a community?</summary><p>Open Communities in the app, enter a name and description, then select Create community.</p></details><details><summary>Can I delete my post?</summary><p>Yes. Use Delete on your own post.</p></details><details><summary>Do I need a password?</summary><p>No. You sign in with your Google account.</p></details></div></section>
+
+
+<section class="section"><div class="container"><div class="final-cta-card"><div><h2 style="color:#fff">Ready to join the conversation?</h2></div><a class="btn btn-primary btn-lg" href="app.html" target="_blank" rel="noopener">Open Dashboard</a></div></div></section>
+</main>
+<footer class="site-footer"><div class="container"><div class="footer-grid">
+<div><a href="#top" class="brand-mark" style="color:#fff" aria-label="ChatLedger Home">
+        <span class="brand-icon" aria-hidden="true">
+          <svg width="42" height="42" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="clHexBase" x1="6" y1="4" x2="42" y2="44" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#0f172a" />
+                <stop offset="55%" stop-color="#091a24" />
+                <stop offset="100%" stop-color="#17193b" />
+              </linearGradient>
+              <linearGradient id="clHexRim" x1="6" y1="4" x2="42" y2="44" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#34d399" />
+                <stop offset="50%" stop-color="#06b6d4" />
+                <stop offset="100%" stop-color="#818cf8" />
+              </linearGradient>
+              <linearGradient id="clRibbonC" x1="12" y1="13" x2="31" y2="34" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#34d399" />
+                <stop offset="100%" stop-color="#059669" />
+              </linearGradient>
+              <linearGradient id="clRibbonL" x1="21" y1="14" x2="35" y2="30" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#ffffff" />
+                <stop offset="100%" stop-color="#c7d2fe" />
+              </linearGradient>
+            </defs>
+            <!-- Faceted Hex-Crest Chat Shield -->
+            <path d="M24 3.5L41.5 13.5V30.5L24 40.5L13.6 34.6L5.8 40.8L8.1 31.4L6.5 30.5V13.5L24 3.5Z" fill="url(#clHexBase)" stroke="url(#clHexRim)" stroke-width="2.1" stroke-linejoin="round" />
+            <!-- Subtle Isometric Prism Facet -->
+            <path d="M24 4.8L40.2 14.1L24 23.2L7.8 14.1L24 4.8Z" fill="rgba(255,255,255,0.06)" />
+            <!-- Interlocking Ribbon 1: Emerald 'C' Chat Loop -->
+            <path d="M31.6 16.9A9.6 9.6 0 1 0 30.8 30.2" stroke="url(#clRibbonC)" stroke-width="4.2" stroke-linecap="round" />
+            <!-- Woven Shadow Cutout for Over/Under Depth -->
+            <path d="M21.8 14.5V27.4H33.2" stroke="#0b1322" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round" />
+            <!-- Interlocking Ribbon 2: Crystalline 'L' Ledger Blade -->
+            <path d="M21.8 14.5V27.4H33.2" stroke="url(#clRibbonL)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round" />
+            <!-- Precision 4-Point Spark Node -->
+            <path d="M33.6 11.4L34.9 14.3L37.8 15.6L34.9 16.9L33.6 19.8L32.3 16.9L29.4 15.6L32.3 14.3Z" fill="#38bdf8" />
+          </svg>
+        </span>
+        <span class="brand-wordmark">Chat<em>Ledger</em></span>
+        <span class="brand-tag">Community</span>
+      </a><p>Text posts and communities.</p></div>
+<div class="footer-col"><h4>Explore</h4><ul class="footer-links"><li><a href="#features">Features</a></li><li><a href="#how">How it works</a></li><li><a href="#uses">Who it’s for</a></li><li><a href="#guidelines">Guidelines</a></li><li><a href="#faq">FAQ</a></li></ul></div>
+</div><p>© 2026 ChatLedger</p></div></footer>
 <script>
-if ("IntersectionObserver" in window) {
-  document.documentElement.classList.add("js");
-  const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } }), { threshold: 0.08 });
-  document.querySelectorAll("section:not(:first-of-type)").forEach((el) => { el.classList.add("rv"); io.observe(el); });
-}
+if (location.hash === "#dashboard") location.replace("app.html");
+const root = document.documentElement;
+const KEY = "chatledger-theme";
+try { const t = localStorage.getItem(KEY); if (t) root.setAttribute("data-theme", t); } catch (e) {}
+document.getElementById("themeToggleBtn").addEventListener("click", () => {
+  const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+  root.setAttribute("data-theme", next);
+  try { localStorage.setItem(KEY, next); } catch (e) {}
+});
 </script>
 </body>
 </html>
