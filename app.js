@@ -1028,62 +1028,9 @@
     symbols: ["👉", "📌", "🔔", "⚠️", "🟢", "🟣", "🔒", "🔗", "📎", "📝", "⏱️", "📣", "⭐", "💎", "🏆", "🚩"]
   };
 
-  const DEFAULT_COMMUNITY_POSTS = [
-    {
-      id: "seed-post-1",
-      authorUid: "seed-aarav",
-      authorName: "Aarav Mehta",
-      authorEmail: "aarav@apexindustrial.in",
-      authorPhoto: "",
-      content: "Just moved our Pune wholesale desk onto **ChatLedger Shared Inbox** 🚀\n\n> Cut our quote-to-WhatsApp turnaround from 35 mins to under 90 seconds!\n\n- Auto-routed IndiaMART inquiries\n- Sent 18% GST PDF quotes right in chat\n- Zero Meta rate markup 💰",
-      createdAtMs: Date.now() - 1000 * 60 * 42,
-      likes: ["seed-priya", "seed-rohan"],
-      saves: ["seed-priya"],
-      comments: [
-        {
-          id: "seed-c-1",
-          authorUid: "seed-priya",
-          authorName: "Priya Nair",
-          authorPhoto: "",
-          text: "Saved this workflow! Are you using the `dealer_restock_v3` template for repeat buyers? 🙌",
-          createdAtMs: Date.now() - 1000 * 60 * 24
-        }
-      ]
-    },
-    {
-      id: "seed-post-2",
-      authorUid: "seed-priya",
-      authorName: "Priya Nair",
-      authorEmail: "priya@verdebotanics.co",
-      authorPhoto: "",
-      content: "**Quick D2C Playbook ✨**\n\nAdding a `5% Prepaid UPI` nudge 60 seconds after Shopify COD checkout dropped our RTO by **31%** this month 📦✅\n\nDrop a comment if you want our exact button copy!",
-      createdAtMs: Date.now() - 1000 * 60 * 130,
-      likes: ["seed-aarav"],
-      saves: ["seed-aarav", "seed-rohan"],
-      comments: []
-    },
-    {
-      id: "seed-post-3",
-      authorUid: "seed-rohan",
-      authorName: "Rohan Desai",
-      authorEmail: "rohan@fittingohardware.com",
-      authorPhoto: "",
-      content: "Testing *WhatsApp OTP* (`₹199/mo`) vs SMS OTP for dealer portal login 🔐\n\nDelivery averaged `940ms` with **0 failed logins** across 1,200 dealers today 🔥",
-      createdAtMs: Date.now() - 1000 * 60 * 310,
-      likes: ["seed-aarav", "seed-priya"],
-      saves: [],
-      comments: [
-        {
-          id: "seed-c-2",
-          authorUid: "seed-aarav",
-          authorName: "Aarav Mehta",
-          authorPhoto: "",
-          text: "That latency is wild ⚡ Switching our distributor app next week!",
-          createdAtMs: Date.now() - 1000 * 60 * 220
-        }
-      ]
-    }
-  ];
+  const DEFAULT_COMMUNITY_POSTS = [];
+  // Old sample posts may still be stored in Firestore or the browser.
+  const isSample = (p) => String(p.authorUid || "").startsWith("seed-");
 
   function getActiveFirebaseConfig() {
     const base = Object.assign(
@@ -1192,7 +1139,7 @@
       const raw = localStorage.getItem(POSTS_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length) return parsed;
+        if (Array.isArray(parsed) && parsed.length) return parsed.filter((p) => !isSample(p));
       }
     } catch (e) {}
     const seeded = JSON.parse(JSON.stringify(DEFAULT_COMMUNITY_POSTS));
@@ -1240,17 +1187,7 @@
         if (fromCache && isEmpty) return;
         state.postsMode = "firestore";
         state.firestoreError = "";
-        if (isEmpty && !state.community && !subscribeCommunityPosts._seeded) {
-          subscribeCommunityPosts._seeded = true;
-          Promise.all(
-            DEFAULT_COMMUNITY_POSTS.map((p) => bridge.setPost(p))
-          ).catch((err) => {
-            state.postsMode = "local";
-            state.firestoreError = (err && err.code) || "permission-denied";
-          });
-          return;
-        }
-        state.posts = docs;
+        state.posts = docs.filter((p) => !isSample(p));
         saveLocalPosts(state.posts);
         if (state.activeView === "dashboard") renderDashboard();
       },
