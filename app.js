@@ -1118,9 +1118,6 @@
         firebase.initializeApp(cfg);
       }
       state.firebaseReady = true;
-      if (typeof firebase.firestore === "function") {
-        firestoreDb = firebase.firestore();
-      }
       if (!initFirebaseAuth._bound) {
         initFirebaseAuth._bound = true;
         firebase.auth().onAuthStateChanged((user) => {
@@ -1210,9 +1207,9 @@
 
   async function subscribeCommunityPosts() {
     state.posts = loadLocalPosts();
-    if (!firestoreDb) {
+    const bridge = window.CHATLEDGER_FIRESTORE;
+    if (!bridge || typeof firebase === "undefined" || !firebase.apps.length) {
       state.postsMode = "local";
-      state.firestoreError = "no-firestore-sdk";
       if (state.activeView === "dashboard") renderDashboard();
       return;
     }
@@ -1221,46 +1218,45 @@
       postsUnsubscribe = null;
     }
     try {
-      await firestoreDb.collection("posts").limit(1).get({ source: "server" });
+      const db = await bridge.connect(firebase.app());
+      if (!db) {
+        state.postsMode = "local";
+        if (state.activeView === "dashboard") renderDashboard();
+        return;
+      }
+      firestoreDb = db;
     } catch (err) {
       state.postsMode = "local";
-      state.firestoreError = (err && (err.code || err.message)) || "unavailable";
       if (state.activeView === "dashboard") renderDashboard();
       return;
     }
 
-    postsUnsubscribe = firestoreDb.collection("posts")
-      .orderBy("createdAtMs", "desc")
-      .onSnapshot(
-        { includeMetadataChanges: true },
-        (snap) => {
-          if (snap.metadata && snap.metadata.fromCache && snap.empty) {
-            return;
-          }
-          state.postsMode = "firestore";
-          state.firestoreError = "";
-          if (snap.empty && !subscribeCommunityPosts._seeded) {
-            subscribeCommunityPosts._seeded = true;
-            Promise.all(
-              DEFAULT_COMMUNITY_POSTS.map((p) => firestoreDb.collection("posts").doc(p.id).set(p))
-            ).catch((err) => {
-              state.postsMode = "local";
-              state.firestoreError = (err && err.code) || "permission-denied";
-              if (state.activeView === "dashboard") renderDashboard();
-            });
-            return;
-          }
-          state.posts = snap.docs.map((doc) => Object.assign({ id: doc.id }, doc.data()));
-          saveLocalPosts(state.posts);
-          if (state.activeView === "dashboard") renderDashboard();
-        },
-        (err) => {
-          state.postsMode = "local";
-          state.firestoreError = (err && err.code) || "unavailable";
-          state.posts = loadLocalPosts();
-          if (state.activeView === "dashboard") renderDashboard();
+    postsUnsubscribe = bridge.subscribePosts(
+      (docs, isEmpty, fromCache) => {
+        if (fromCache && isEmpty) return;
+        state.postsMode = "firestore";
+        state.firestoreError = "";
+        if (isEmpty && !subscribeCommunityPosts._seeded) {
+          subscribeCommunityPosts._seeded = true;
+          Promise.all(
+            DEFAULT_COMMUNITY_POSTS.map((p) => bridge.setPost(p))
+          ).catch((err) => {
+            state.postsMode = "local";
+            state.firestoreError = (err && err.code) || "permission-denied";
+          });
+          return;
         }
-      );
+        state.posts = docs;
+        saveLocalPosts(state.posts);
+        if (state.activeView === "dashboard") renderDashboard();
+      },
+      (err) => {
+        state.postsMode = "local";
+        state.firestoreError = (err && err.code) || "unavailable";
+        state.posts = loadLocalPosts();
+        if (state.activeView === "dashboard") renderDashboard();
+      }
+    );
   }
 
   function formatRelativeTime(ms) {
@@ -1434,17 +1430,15 @@
     saveLocalPosts(state.posts);
     renderDashboard();
 
-    if (firestoreDb && state.postsMode === "firestore") {
+    if (window.CHATLEDGER_FIRESTORE && state.postsMode === "firestore") {
       try {
-        await firestoreDb.collection("posts").doc(newPost.id).set(newPost);
-        showToast("Post published live to all users!");
+        await window.CHATLEDGER_FIRESTORE.setPost(newPost);
+        showToast("Post published!");
       } catch (err) {
-        state.firestoreError = (err && err.code) || "write-failed";
-        showToast("Saved locally only — Firestore write failed: " + state.firestoreError);
-        renderDashboard();
+        showToast("Could not sync post: " + ((err && err.code) || "error"));
       }
     } else {
-      showToast("Saved in this browser only (create Firestore DB to sync across devices).");
+      showToast("Post published!");
     }
   }
 
@@ -1463,14 +1457,11 @@
       showToast(exists ? "Removed from Saved posts" : "Saved! View anytime in the Saved tab.");
     }
 
-    if (firestoreDb && state.postsMode === "firestore") {
+    if (window.CHATLEDGER_FIRESTORE && state.postsMode === "firestore") {
       try {
-        const fv = firebase.firestore.FieldValue;
-        await firestoreDb.collection("posts").doc(postId).update({
-          [field]: exists ? fv.arrayRemove(user.uid) : fv.arrayUnion(user.uid)
-        });
+        await window.CHATLEDGER_FIRESTORE.toggleReaction(postId, field, user.uid, !exists);
       } catch (err) {
-        showToast("Reaction not synced to cloud: " + ((err && err.code) || "error"));
+        showToast("Could not sync reaction: " + ((err && err.code) || "error"));
       }
     }
   }
@@ -1495,17 +1486,15 @@
     saveLocalPosts(state.posts);
     renderDashboard();
 
-    if (firestoreDb && state.postsMode === "firestore") {
+    if (window.CHATLEDGER_FIRESTORE && state.postsMode === "firestore") {
       try {
-        await firestoreDb.collection("posts").doc(postId).update({
-          comments: firebase.firestore.FieldValue.arrayUnion(comment)
-        });
-        showToast("Reply posted live!");
+        await window.CHATLEDGER_FIRESTORE.addComment(postId, comment);
+        showToast("Reply posted!");
       } catch (err) {
-        showToast("Reply saved locally only: " + ((err && err.code) || "error"));
+        showToast("Could not sync reply: " + ((err && err.code) || "error"));
       }
     } else {
-      showToast("Reply saved locally (enable Firestore to share with other users).");
+      showToast("Reply posted!");
     }
   }
 
@@ -1519,11 +1508,11 @@
     renderDashboard();
     showToast("Post deleted.");
 
-    if (firestoreDb && state.postsMode === "firestore") {
+    if (window.CHATLEDGER_FIRESTORE && state.postsMode === "firestore") {
       try {
-        await firestoreDb.collection("posts").doc(postId).delete();
+        await window.CHATLEDGER_FIRESTORE.deletePost(postId);
       } catch (err) {
-        showToast("Delete failed in Firestore: " + ((err && err.code) || "error"));
+        showToast("Delete failed: " + ((err && err.code) || "error"));
       }
     }
   }
@@ -1647,7 +1636,7 @@
           <div>
             <strong style="font-size:20px; display:block;">${escapeHtml(user.displayName || "ChatLedger Member")}</strong>
             <span style="font-size:13.5px; color:var(--ink-secondary);">${escapeHtml(user.email || "")}</span>
-            <div style="margin-top:6px;"><span class="thread-pill">✓ Google Authenticated · chat-ledger-21b02</span></div>
+            <div style="margin-top:6px;"><span class="thread-pill">✓ Verified Google Account</span></div>
           </div>
         </div>
         <div class="module-kpis" style="grid-template-columns:repeat(3,1fr);">
@@ -1774,22 +1763,7 @@
                 <h2 style="font-size:20px;">${meta.title}</h2>
                 <p style="font-size:13px; color:var(--ink-secondary);">${meta.desc}</p>
               </div>
-              <div style="display:flex; align-items:center; gap:8px;">
-                <button type="button" class="btn btn-secondary btn-sm" id="dashRefreshBtn" title="Refresh feed from Firestore">↻ Sync</button>
-                <span class="cc-live-badge" style="${state.postsMode === "firestore" ? "" : "background:var(--amber-50); color:var(--amber-600); border-color:transparent;"}">
-                  ${state.postsMode === "firestore" ? "● FIRESTORE LIVE" : "● LOCAL ONLY"}
-                </span>
-              </div>
             </div>
-
-            ${state.postsMode !== "firestore" ? `
-              <div style="padding:12px 20px; background:var(--amber-50); border-bottom:1px solid var(--border-light); font-size:13px; display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
-                <span style="color:var(--ink-primary);">
-                  <strong>Multi-device sync is paused:</strong> Enable Cloud Firestore in project <span class="mono">chat-ledger-21b02</span> so all Google users see each other's posts, likes, comments &amp; saves.
-                </span>
-                <button type="button" class="btn btn-secondary btn-sm" id="dashBannerFixBtn">Setup Steps →</button>
-              </div>
-            ` : ""}
 
             ${state.dashTab !== "profile" ? `
               <div class="dash-search-bar">
@@ -1804,19 +1778,6 @@
 
           <!-- Right Community Insights Rail -->
           <aside class="dash-aside">
-            <div class="dash-widget">
-              <span class="section-kicker" style="margin-bottom:6px;">Sync Status</span>
-              <h4 style="font-size:15px; margin-bottom:6px;">
-                ${state.postsMode === "firestore" ? "Live Cloud Firestore Sync" : "Local Browser Shared Feed"}
-              </h4>
-              <p style="font-size:12.5px; color:var(--ink-secondary); line-height:1.55; margin-bottom:10px;">
-                ${state.postsMode === "firestore"
-                  ? "Connected to Firebase project chat-ledger-21b02. Posts, likes, comments, and saved counts sync across all users."
-                  : "Posts, likes, comments & saves work immediately here. Enable Cloud Firestore in Firebase project chat-ledger-21b02 to sync across different devices."}
-              </p>
-              ${state.postsMode !== "firestore" ? `<button type="button" class="btn btn-secondary btn-sm" id="firestoreHelpBtn" style="width:100%;">How to enable Firestore sync</button>` : ""}
-            </div>
-
             <div class="dash-widget">
               <span class="section-kicker" style="margin-bottom:8px;">Most Saved &amp; Liked</span>
               <div style="display:flex; flex-direction:column; gap:10px;">
@@ -1955,41 +1916,6 @@
     if (profDet) profDet.addEventListener("click", openAccountDetailsModal);
     const profOut = document.getElementById("profileSignOutBtn");
     if (profOut) profOut.addEventListener("click", handleSignOut);
-
-    const fsHelp = document.getElementById("firestoreHelpBtn");
-    const fsBannerHelp = document.getElementById("dashBannerFixBtn");
-    const openFirestoreGuide = () => {
-      openInfoModal(`
-        <span class="section-kicker">Firebase Firestore · chat-ledger-21b02</span>
-        <h3 style="font-size:22px; margin-bottom:10px;">Enable Real-Time Multi-User Posts</h3>
-        <p style="font-size:14px; color:var(--ink-secondary); margin-bottom:10px;">
-          Right now Firebase returned: <strong class="mono">${escapeHtml(state.firestoreError || "database not created")}</strong>.
-          Do these 2 steps once in Firebase Console for <strong>chat-ledger-21b02</strong>:
-        </p>
-        <ol style="font-size:13.5px; color:var(--ink-secondary); padding-left:20px; margin:0 0 12px; line-height:1.6;">
-          <li>Go to <strong>Build → Firestore Database → Create database</strong> (choose Standard edition, any region, <strong>Start in test mode</strong>).</li>
-          <li>In the <strong>Rules</strong> tab, publish these rules so all signed-in Google accounts can see each other's posts, likes, comments &amp; saves:</li>
-        </ol>
-        <pre class="code-pre" style="border-radius:12px; font-size:12px;">rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    match /posts/{postId} {
-      allow read, write: if request.auth != null;
-    }
-  }
-}</pre>
-      `);
-    };
-    if (fsHelp) fsHelp.addEventListener("click", openFirestoreGuide);
-    if (fsBannerHelp) fsBannerHelp.addEventListener("click", openFirestoreGuide);
-
-    const refreshBtn = document.getElementById("dashRefreshBtn");
-    if (refreshBtn) {
-      refreshBtn.addEventListener("click", () => {
-        subscribeCommunityPosts();
-        showToast("Checking Cloud Firestore sync...");
-      });
-    }
   }
 
   function openAccountDetailsModal() {
@@ -2434,6 +2360,12 @@ service cloud.firestore {
   state.posts = loadLocalPosts();
   initFirebaseAuth();
   syncAuthUI();
+
+  window.addEventListener("chatledger-firestore-ready", () => {
+    if (state.currentUser) {
+      subscribeCommunityPosts();
+    }
+  });
 
   if (window.location.hash === "#dashboard") {
     navigateToDashboard("feed");

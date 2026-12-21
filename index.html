@@ -794,7 +794,75 @@
 
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+  <script type="module">
+    import {
+      getFirestore, collection, doc, setDoc, updateDoc, deleteDoc,
+      getDocsFromServer, onSnapshot, query, orderBy, limit, arrayUnion, arrayRemove
+    } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+    let activeDb = null;
+
+    async function resolveDb(appCompat) {
+      if (activeDb) return activeDb;
+      const app = appCompat._delegate || appCompat;
+      for (const dbId of ["default", "(default)"]) {
+        let candidate = null;
+        try {
+          candidate = getFirestore(app, dbId);
+          await getDocsFromServer(query(collection(candidate, "posts"), limit(1)));
+          activeDb = candidate;
+          return activeDb;
+        } catch (err) {
+          const code = (err && err.code) || "";
+          if (code === "permission-denied" && candidate) {
+            activeDb = candidate;
+            return activeDb;
+          }
+        }
+      }
+      return null;
+    }
+
+    window.CHATLEDGER_FIRESTORE = {
+      async connect(appCompat) {
+        return resolveDb(appCompat);
+      },
+      subscribePosts(onUpdate, onError) {
+        if (!activeDb) return () => {};
+        const q = query(collection(activeDb, "posts"), orderBy("createdAtMs", "desc"));
+        return onSnapshot(
+          q,
+          (snap) => {
+            const docs = snap.docs.map((d) => Object.assign({ id: d.id }, d.data()));
+            onUpdate(docs, snap.empty, snap.metadata && snap.metadata.fromCache);
+          },
+          onError
+        );
+      },
+      async setPost(post) {
+        if (!activeDb) throw new Error("firestore-not-connected");
+        await setDoc(doc(activeDb, "posts", post.id), post);
+      },
+      async toggleReaction(postId, field, uid, shouldAdd) {
+        if (!activeDb) throw new Error("firestore-not-connected");
+        await updateDoc(doc(activeDb, "posts", postId), {
+          [field]: shouldAdd ? arrayUnion(uid) : arrayRemove(uid)
+        });
+      },
+      async addComment(postId, comment) {
+        if (!activeDb) throw new Error("firestore-not-connected");
+        await updateDoc(doc(activeDb, "posts", postId), {
+          comments: arrayUnion(comment)
+        });
+      },
+      async deletePost(postId) {
+        if (!activeDb) throw new Error("firestore-not-connected");
+        await deleteDoc(doc(activeDb, "posts", postId));
+      }
+    };
+
+    window.dispatchEvent(new Event("chatledger-firestore-ready"));
+  </script>
   <script src="firebase-config.js"></script>
   <script src="data.js"></script>
   <script src="app.js"></script>
