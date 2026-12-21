@@ -796,7 +796,7 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
-    import { getAuth } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+    import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
     import {
       getFirestore, collection, doc, setDoc, updateDoc, deleteDoc,
       getDocsFromServer, runTransaction, onSnapshot, query, orderBy, limit, arrayUnion, arrayRemove
@@ -855,6 +855,14 @@
         });
       },
       async connect(appCompat) {
+        // Wait until this SDK copy has the Google user, or the rules reject every read.
+        const auth = getAuth(initializeApp(appCompat.options));
+        if (!auth.currentUser) {
+          await new Promise((done) => {
+            const stop = onAuthStateChanged(auth, (u) => { if (u) { stop(); done(); } });
+            setTimeout(done, 8000);
+          });
+        }
         return resolveDb(appCompat);
       },
       subscribePosts(onUpdate, onError) {
