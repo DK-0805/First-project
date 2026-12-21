@@ -795,6 +795,8 @@
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+    import { getAuth } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
     import {
       getFirestore, collection, doc, setDoc, updateDoc, deleteDoc,
       getDocsFromServer, onSnapshot, query, orderBy, limit, arrayUnion, arrayRemove
@@ -804,7 +806,9 @@
 
     async function resolveDb(appCompat) {
       if (activeDb) return activeDb;
-      const app = appCompat._delegate || appCompat;
+      // The app must come from the same SDK build as getFirestore.
+      const app = initializeApp(appCompat.options);
+      getAuth(app); // picks up the signed-in Google user
       for (const dbId of ["default", "(default)"]) {
         let candidate = null;
         try {
