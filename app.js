@@ -1420,6 +1420,9 @@
   }
 
   function navigateToLanding() {
+    // The app lives in app.html; the website is index.html.
+    window.location.href = "./";
+    return;
     state.activeView = "landing";
     const mainEl = document.getElementById("top");
     const footerEl = document.querySelector(".site-footer");
