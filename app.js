@@ -1842,6 +1842,16 @@
               </div>
             ` : ""}
 
+            ${state.dashTab === "feed" && !state.community ? `<div class="welcome">
+              <strong>Welcome, ${escapeHtml(user.displayName || "Member")} 👋</strong>
+              <p>Share something, reply to others, or find a community.</p>
+              <div class="welcome-stats">
+                <span><b>${myPosts.length}</b>Your posts</span>
+                <span><b>${totalLikesReceived}</b>Likes received</span>
+                <span><b>${(state.communities || []).filter((c) => c.members.includes(user.uid)).length}</b>Communities joined</span>
+              </div>
+              <details><summary>Community guidelines</summary>Be respectful, stay on topic and protect other people's privacy.</details>
+            </div>` : ""}
             ${composerHtml}
             <div>${feedBodyHtml}</div>
           </div>

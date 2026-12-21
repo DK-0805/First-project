@@ -19,14 +19,40 @@ nav{display:flex;gap:18px;align-items:center}nav a{color:var(--mute);text-decora
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
 article{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px}article p{color:var(--mute)}
 footer{text-align:center;color:var(--mute);font-size:14px}
+
+header.top{position:sticky;top:0;z-index:5;max-width:none;backdrop-filter:blur(12px);background:color-mix(in srgb,var(--bg) 80%,transparent);border-bottom:1px solid var(--line);padding:14px max(20px,calc(50% - 500px))}
+body{background-image:radial-gradient(900px 420px at 50% -80px,rgba(16,185,129,.18),transparent);background-repeat:no-repeat}
+section{padding-block:56px;scroll-margin-top:70px}
+.b,article,details,nav a,.mock div{transition:transform .25s,box-shadow .25s,border-color .25s,color .25s}
+.b:hover{transform:translateY(-2px);box-shadow:0 10px 24px rgba(4,120,87,.35)}
+article:hover{transform:translateY(-5px);border-color:var(--green);box-shadow:0 14px 30px rgba(0,0,0,.12)}
+nav a:hover{color:var(--ink)}
+.tag{display:inline-block;border:1px solid var(--line);border-radius:99px;padding:4px 14px;margin-bottom:18px;font-size:13px;color:var(--mute)}
+.mock{max-width:620px;margin:48px auto 0;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:18px;text-align:left;box-shadow:0 30px 60px rgba(0,0,0,.18)}
+.mock small{color:var(--mute)}.mock div{border-bottom:1px solid var(--line);padding:12px 4px}.mock div:last-child{border:0}
+details{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 20px;margin-bottom:10px}
+summary{cursor:pointer;font-weight:600}details p{color:var(--mute);margin-top:8px}
+.js .rv{opacity:0;transform:translateY(24px);transition:opacity .6s,transform .6s}.js .rv.in{opacity:1;transform:none}
+@media(max-width:620px){nav a:not(.b){display:none}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}.js .rv{opacity:1;transform:none}}
 </style>
 </head>
 <body>
-<header><strong>ChatLedger</strong><nav><a href="#features">Features</a><a href="#how">How it works</a><a class="b" href="app.html" target="_blank" rel="noopener">Log in</a></nav></header>
-<section class="hero"><h1>Share posts.<br>Build your community.</h1><p>ChatLedger is an app for writing text posts and talking with people in your own communities.</p><a class="b" href="app.html" target="_blank" rel="noopener">Open the app</a></section>
+<header class="top"><strong>ChatLedger</strong><nav><a href="#features">Features</a><a href="#how">How it works</a><a href="#uses">Who it’s for</a><a href="#faq">FAQ</a><a class="b" href="app.html" target="_blank" rel="noopener">Log in</a></nav></header>
+<section class="hero"><span class="tag">Posts · Communities · Conversations</span><h1>Share posts.<br>Build your community.</h1><p>ChatLedger is an app for writing text posts and talking with people in your own communities.</p><a class="b" href="app.html" target="_blank" rel="noopener">Open the app</a><div class="mock" aria-label="Example of the app"><small>Example preview</small><div><strong>Meera</strong> <small>in Design Club</small><p>Sharing this week’s sketches. <strong>Feedback welcome!</strong> 🎨</p><small>❤️ 12 · 💬 4 · 🔖 3</small></div><div><strong>Arjun</strong> <small>replied</small><p>The second one is my favourite 👌</p><small>❤️ 5</small></div></div></section>
 <section id="features"><h2>What you can do</h2><div class="grid"><article><div>📝</div><h3>Text posts</h3><p>Write with bold, italic, lists, quotes and emojis.</p></article><article><div>👥</div><h3>Communities</h3><p>Create a group or join one. Only members see its posts.</p></article><article><div>💬</div><h3>Replies and likes</h3><p>Reply to posts and like both posts and replies.</p></article><article><div>🔖</div><h3>Saved posts</h3><p>Keep useful posts in your own list.</p></article><article><div>⚡</div><h3>Live updates</h3><p>New posts appear without refreshing.</p></article><article><div>🔐</div><h3>Google sign-in</h3><p>No new password to remember.</p></article></div></section>
 <section id="how"><h2>How it works</h2><div class="grid"><article><h3>1. Sign in</h3><p>Use your Google account.</p></article><article><h3>2. Join or create</h3><p>Find a community under Discover, or start your own.</p></article><article><h3>3. Start posting</h3><p>Share a thread and reply to others.</p></article></div></section>
+<section id="uses"><h2>Who it’s for</h2><div class="grid"><article><h3>Students</h3><p>Share notes and questions with your class or study group.</p></article><article><h3>Teams</h3><p>Keep updates and replies together in one place.</p></article><article><h3>Clubs and hobbies</h3><p>Gather people around what you enjoy.</p></article><article><h3>Local groups</h3><p>Post announcements your neighbours can reply to.</p></article></div></section>
+<section id="guidelines"><h2>Community guidelines</h2><div class="grid"><article><h3>Be respectful</h3><p>Disagree with ideas, not people.</p></article><article><h3>Stay on topic</h3><p>Post in the community where it fits.</p></article><article><h3>Protect privacy</h3><p>Don’t share anyone’s personal details without permission.</p></article></div></section>
+<section id="faq"><h2>Frequently asked questions</h2><details><summary>Who can see my posts?</summary><p>Home Feed posts are visible to signed-in users. Community posts are visible to members. Anyone signed in can join a community.</p></details><details><summary>How do I create a community?</summary><p>Open Communities in the app, enter a name and description, then select Create community.</p></details><details><summary>Can I delete my post?</summary><p>Yes. Use Delete on your own post.</p></details><details><summary>Do I need a password?</summary><p>No. You sign in with your Google account.</p></details></section>
 <section class="hero"><a class="b" href="app.html" target="_blank" rel="noopener">Get started</a></section>
 <footer>© 2026 ChatLedger</footer>
+<script>
+if ("IntersectionObserver" in window) {
+  document.documentElement.classList.add("js");
+  const io = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } }), { threshold: 0.08 });
+  document.querySelectorAll("section:not(:first-of-type)").forEach((el) => { el.classList.add("rv"); io.observe(el); });
+}
+</script>
 </body>
 </html>
