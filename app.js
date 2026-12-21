@@ -1582,6 +1582,22 @@
     }
   }
 
+  const ICONS = {
+    home: '<path d="M3 11l9-8 9 8M5 10v10h14V10"/>',
+    bookmark: '<path d="M6 3h12v18l-6-4-6 4z"/>',
+    edit: '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>',
+    users: '<circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6M16 4a4 4 0 010 8M18 15c3 1 4 3 4 6"/>',
+    user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',
+    heart: '<path d="M12 21C5 16 3 12 3 8.500a4.500 4.500 0 019-1 4.500 4.500 0 019 1c0 3.500-2 7.500-9 12.500z"/>',
+    chat: '<path d="M21 12a8 8 0 01-8 8H4l2-3a8 8 0 1115-5z"/>',
+    smile: '<circle cx="12" cy="12" r="9"/><path d="M8 14c2 3 6 3 8 0M9 9h.01M15 9h.01"/>',
+    bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+    lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/>',
+  };
+  function icon(name, fill = "none") {
+    return `<svg width="1.15em" height="1.15em" viewBox="0 0 24 24" fill="${fill}" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-0.2em;flex:none">${ICONS[name]}</svg>`;
+  }
+
   function renderDashboard() {
     const container = document.getElementById("dashboardView");
     if (!container) return;
@@ -1670,7 +1686,7 @@
               <button type="button" class="format-btn mono" data-fmt="code" title="Inline Code (\`code\`)">&lt;/&gt;</button>
               <button type="button" class="format-btn" data-fmt="list" title="Bullet List (- item)">• List</button>
               <button type="button" class="format-btn" data-fmt="quote" title="Quote (> text)">❝</button>
-              <button type="button" class="format-btn ${state.emojiOpen ? "active" : ""}" id="toggleEmojiBtn" title="Insert Emoji">😀 Emoji</button>
+              <button type="button" class="format-btn ${state.emojiOpen ? "active" : ""}" id="toggleEmojiBtn" title="Insert Emoji">${icon("smile")} Emoji</button>
             </div>
 
             <div style="display:flex; align-items:center; gap:10px;">
@@ -1719,7 +1735,7 @@
       </div>
     ` : (visiblePosts.length === 0 ? `
       <div class="dash-empty">
-        <div style="font-size:32px; margin-bottom:8px;">${state.dashTab === "saved" ? "🔖" : "💬"}</div>
+        <div style="font-size:32px; margin-bottom:8px;">${state.dashTab === "saved" ? icon("bookmark") : icon("chat")}</div>
         <h3 style="font-size:19px; margin-bottom:6px;">
           ${state.dashTab === "saved" ? "No saved posts yet" : (q ? "No matching posts found" : "No posts yet")}
         </h3>
@@ -1761,15 +1777,15 @@
 
             <div class="post-actions">
               <button type="button" class="post-action-btn ${isLiked ? "liked" : ""}" data-like-post="${escapeHtml(post.id)}" title="Like post">
-                <span>${isLiked ? "❤️" : "🤍"}</span>
+                <span>${isLiked ? icon("heart", "currentColor") : icon("heart")}</span>
                 <span>${likesArr.length}</span>
               </button>
               <button type="button" class="post-action-btn" data-toggle-comments="${escapeHtml(post.id)}" title="Comment on post">
-                <span>💬</span>
+                <span>${icon("chat")}</span>
                 <span>${commentsArr.length}</span>
               </button>
               <button type="button" class="post-action-btn ${isSaved ? "saved" : ""}" data-save-post="${escapeHtml(post.id)}" title="Save post to Saved screen">
-                <span>${isSaved ? "🔖 Saved" : "📑 Save"}</span>
+                <span>${isSaved ? icon("bookmark", "currentColor") + " Saved" : icon("bookmark") + " Save"}</span>
                 <span class="mono">${savesArr.length}</span>
               </button>
             </div>
@@ -1785,12 +1801,12 @@
                         <span style="font-size:11px; color:var(--ink-muted);">${formatRelativeTime(c.createdAtMs)}</span>
                       </div>
                       <div style="font-size:13px; color:var(--ink-primary);">${formatPostHtml(c.text)}</div>
-                        <button type="button" class="comment-like ${(c.likes || []).includes(user.uid) ? "liked" : ""}" data-like-comment="${escapeHtml(c.id)}" data-post="${escapeHtml(post.id)}">${(c.likes || []).includes(user.uid) ? "❤️" : "🤍"} ${(c.likes || []).length}</button>
+                        <button type="button" class="comment-like ${(c.likes || []).includes(user.uid) ? "liked" : ""}" data-like-comment="${escapeHtml(c.id)}" data-post="${escapeHtml(post.id)}">${(c.likes || []).includes(user.uid) ? icon("heart", "currentColor") : icon("heart")} ${(c.likes || []).length}</button>
                     </div>
                   </div>
                 `).join("")}
                 <form class="comment-form" data-comment-form="${escapeHtml(post.id)}">
-                  <input type="text" class="field-input" style="padding:8px 11px; font-size:13px;" placeholder="Reply to ${escapeHtml(post.authorName)}... (emojis welcome 😀)" required />
+                  <input type="text" class="field-input" style="padding:8px 11px; font-size:13px;" placeholder="Reply to ${escapeHtml(post.authorName)}..." required />
                   <button type="submit" class="btn btn-primary btn-sm">Reply</button>
                 </form>
               </div>
@@ -1806,20 +1822,20 @@
           <!-- Left Threads Navigation Rail -->
           <aside class="dash-sidebar" aria-label="Dashboard Navigation">
             <button type="button" class="dash-nav-btn ${state.dashTab === "feed" ? "active" : ""}" data-dash-tab="feed">
-              <span class="dash-nav-left"><span>🏠</span><span>Home Feed</span></span>
+              <span class="dash-nav-left"><span>${icon("home")}</span><span>Home Feed</span></span>
               <span class="dash-badge">${allPosts.length}</span>
             </button>
             <button type="button" class="dash-nav-btn ${state.dashTab === "saved" ? "active" : ""}" data-dash-tab="saved">
-              <span class="dash-nav-left"><span>🔖</span><span>Saved</span></span>
+              <span class="dash-nav-left"><span>${icon("bookmark")}</span><span>Saved</span></span>
               <span class="dash-badge">${savedPosts.length}</span>
             </button>
             <button type="button" class="dash-nav-btn ${state.dashTab === "mine" ? "active" : ""}" data-dash-tab="mine">
-              <span class="dash-nav-left"><span>✍️</span><span>My Posts</span></span>
+              <span class="dash-nav-left"><span>${icon("edit")}</span><span>My Posts</span></span>
               <span class="dash-badge">${myPosts.length}</span>
             </button>
-            <button type="button" class="dash-nav-btn ${state.dashTab === "communities" || state.community ? "active" : ""}" data-dash-tab="communities"><span>👥 Communities</span></button>
+            <button type="button" class="dash-nav-btn ${state.dashTab === "communities" || state.community ? "active" : ""}" data-dash-tab="communities"><span class="dash-nav-left">${icon("users")}<span>Communities</span></span></button>
             <button type="button" class="dash-nav-btn ${state.dashTab === "profile" ? "active" : ""}" data-dash-tab="profile">
-              <span class="dash-nav-left"><span>👤</span><span>Profile</span></span>
+              <span class="dash-nav-left"><span>${icon("user")}</span><span>Profile</span></span>
             </button>
             <hr style="border:none; border-top:1px solid var(--border-light); margin:6px 0;" />
             <button type="button" class="btn btn-secondary btn-sm" id="dashBackLandingBtn" style="justify-content:flex-start;">← Back to Website</button>
@@ -1843,7 +1859,7 @@
             ` : ""}
 
             ${state.dashTab === "feed" && !state.community ? `<div class="welcome">
-              <strong>Welcome, ${escapeHtml(user.displayName || "Member")} 👋</strong>
+              <strong>Welcome, ${escapeHtml(user.displayName || "Member")}</strong>
               <p>Share something, reply to others, or find a community.</p>
               <div class="welcome-stats">
                 <span><b>${myPosts.length}</b>Your posts</span>
@@ -1865,7 +1881,7 @@
                   <button type="button" data-jump-post="${escapeHtml(tp.id)}" style="text-align:left; background:var(--bg-elevated); border:1px solid var(--border-light); border-radius:10px; padding:10px;">
                     <div style="font-size:12px; font-weight:700; color:var(--ink-primary); margin-bottom:3px;">${escapeHtml(tp.authorName)}</div>
                     <div style="font-size:12px; color:var(--ink-secondary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml((tp.content || "").replace(/[*_`>#~]/g, ""))}</div>
-                    <div style="font-size:11px; color:var(--ink-muted); margin-top:4px;">❤️ ${(tp.likes || []).length} · 💬 ${(tp.comments || []).length} · 🔖 ${(tp.saves || []).length}</div>
+                    <div style="font-size:11px; color:var(--ink-muted); margin-top:4px;">${icon("heart")} ${(tp.likes || []).length} · ${icon("chat")} ${(tp.comments || []).length} · ${icon("bookmark")} ${(tp.saves || []).length}</div>
                   </button>
                 `).join("")}
               </div>
