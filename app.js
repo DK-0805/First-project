@@ -1223,7 +1223,8 @@
     const u = state.currentUser;
     if (!u || startUserSync._uid === u.uid) return;
     startUserSync._uid = u.uid;
-    window.CHATLEDGER_FIRESTORE.saveUser({ uid: u.uid, displayName: u.displayName || "", photoURL: u.photoURL || "" }).catch(() => {});
+    window.CHATLEDGER_FIRESTORE.saveUser({ uid: u.uid, displayName: u.displayName || "", photoURL: u.photoURL || "" })
+      .catch((err) => console.warn("[ChatLedger] Could not save your profile:", err.code, err.message));
     watchUserDoc(u.uid);
   }
   function openProfile(uid) {
@@ -1270,7 +1271,8 @@
     list.innerHTML = c.members.map((uid) => {
       const u = users[uid] || {};
       const me = uid === state.currentUser.uid;
-      const name = u.displayName || (me ? state.currentUser.displayName : "") || "Member";
+      const known = state.posts.find((p) => p.authorUid === uid);
+      const name = u.displayName || (me ? state.currentUser.displayName : "") || (known && known.authorName) || "Member";
       const av = u.photoURL ? `<img src="${escapeHtml(u.photoURL)}" alt="" referrerpolicy="no-referrer" />` : escapeHtml(name.charAt(0).toUpperCase());
       return `<div class="mem-row" data-uid="${escapeHtml(uid)}"><div class="user-avatar" style="width:34px;height:34px;">${av}</div><span style="flex:1;">${escapeHtml(name)}${me ? " (you)" : ""}</span>${uid === c.ownerUid ? '<span class="thread-pill">Admin</span>' : ""}</div>`;
     }).join("");
@@ -1317,6 +1319,7 @@
         state.dashTab = "feed";
         openCommunity(c);
       } else {
+        if (kind === "join") await db.saveUser({ uid: user.uid, displayName: user.displayName || "", photoURL: user.photoURL || "" }).catch(() => {});
         await db.setMember(id, user.uid, kind === "join");
       }
     } catch (err) { showToast("Community action failed: " + (err.code || "error")); }
