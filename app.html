@@ -29,6 +29,16 @@
   @media(prefers-reduced-motion:reduce){*{transition:none!important}}
   </style>
   <style>#headerSignOutBtn,#mobileSignOutBtn,#profileSignOutBtn{display:none!important}</style>
+  <style>#dashBackLandingBtn,#dashBackLandingGate{display:none!important}.site-header .brand-mark{pointer-events:none}
+  .clickable{cursor:pointer}.clickable:hover{text-decoration:underline}
+  .ovl{position:fixed;inset:0;background:rgba(2,6,23,.55);display:flex;align-items:center;justify-content:center;z-index:200;padding:16px}
+  .ovl-card{background:var(--bg-elevated);color:var(--ink-primary);border:1px solid var(--border-light);border-radius:16px;width:min(420px,100%);max-height:80vh;overflow:auto;padding:20px}
+  .mem-row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border-light);cursor:pointer}
+  .prof-head{padding:22px;border-bottom:1px solid var(--border-light);display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+  .prof-stats{display:flex;gap:22px;margin-top:8px}.prof-stats b{display:block;font-size:18px}.prof-stats span{font-size:12.5px;color:var(--ink-muted)}
+  .edit-box{width:100%;min-height:90px;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--border-light);background:transparent;color:inherit}
+  .toast-undo{margin-left:12px;background:none;border:0;color:#6ee7b7;font-weight:700;cursor:pointer}
+  </style>
 </head>
 <body>
 
@@ -809,7 +819,7 @@
     import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
     import {
       getFirestore, collection, doc, setDoc, updateDoc, deleteDoc,
-      getDocsFromServer, runTransaction, onSnapshot, query, orderBy, limit, arrayUnion, arrayRemove
+      getDocsFromServer, getDoc, writeBatch, runTransaction, onSnapshot, query, orderBy, limit, arrayUnion, arrayRemove
     } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
     let activeDb = null;
@@ -845,6 +855,24 @@
 
     window.CHATLEDGER_FIRESTORE = {
       setScope(id) { scope = id; },
+      saveUser(u) { return setDoc(doc(activeDb, "users", u.uid), { displayName: u.displayName, photoURL: u.photoURL }, { merge: true }); },
+      watchUser(uid, cb) {
+        return onSnapshot(doc(activeDb, "users", uid), (s) => cb(s.exists() ? s.data() : {}), () => cb({}));
+      },
+      async getUsers(uids) {
+        const out = {};
+        await Promise.all(uids.slice(0, 60).map(async (uid) => {
+          try { const s = await getDoc(doc(activeDb, "users", uid)); out[uid] = s.exists() ? s.data() : {}; } catch (e) { out[uid] = {}; }
+        }));
+        return out;
+      },
+      setFollow(me, other, on) {
+        const b = writeBatch(activeDb);
+        b.set(doc(activeDb, "users", me), { following: on ? arrayUnion(other) : arrayRemove(other) }, { merge: true });
+        b.set(doc(activeDb, "users", other), { followers: on ? arrayUnion(me) : arrayRemove(me) }, { merge: true });
+        return b.commit();
+      },
+      updatePostText(id, text) { return updateDoc(ref(id), { content: text, editedAtMs: Date.now() }); },
       subscribeCommunities(cb, onError) {
         return onSnapshot(collection(activeDb, "communities"),
           (snap) => cb(snap.docs.map((d) => Object.assign({ id: d.id }, d.data()))), onError);

@@ -3,22 +3,34 @@ service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
     function mine() { return resource.data.authorUid == request.auth.uid; }
-    function reactionOnly() {
-      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes','saves','comments']);
-    }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    function reactionOnly() { return changed().hasOnly(['likes','saves','comments']); }
+    function ownEdit() { return mine() && changed().hasOnly(['content','editedAtMs']); }
+
     match /posts/{postId} {
       allow read: if signedIn();
       allow create: if signedIn() && request.resource.data.authorUid == request.auth.uid;
-      allow update: if signedIn() && reactionOnly();
+      allow update: if signedIn() && (reactionOnly() || ownEdit());
       allow delete: if signedIn() && mine();
     }
+
+    match /users/{uid} {
+      allow read: if signedIn();
+      // your own profile
+      allow create, update: if signedIn() && request.auth.uid == uid;
+      // someone following or unfollowing you changes only your followers list, only by their own id
+      allow create: if signedIn() && request.resource.data.keys().hasOnly(['followers'])
+        && request.resource.data.followers == [request.auth.uid];
+      allow update: if signedIn() && changed().hasOnly(['followers'])
+        && request.resource.data.followers.toSet().difference(resource.data.get('followers', []).toSet()).hasOnly([request.auth.uid])
+        && resource.data.get('followers', []).toSet().difference(request.resource.data.followers.toSet()).hasOnly([request.auth.uid]);
+    }
+
     match /communities/{id} {
       allow read: if signedIn();
       allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid
         && request.resource.data.members == [request.auth.uid];
-      // members may only add or remove themselves
-      allow update: if signedIn()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
+      allow update: if signedIn() && changed().hasOnly(['members'])
         && request.resource.data.members.toSet().difference(resource.data.members.toSet()).hasOnly([request.auth.uid])
         && resource.data.members.toSet().difference(request.resource.data.members.toSet()).hasOnly([request.auth.uid]);
 
@@ -28,7 +40,7 @@ service cloud.firestore {
         }
         allow read: if member();
         allow create: if member() && request.resource.data.authorUid == request.auth.uid;
-        allow update: if member() && reactionOnly();
+        allow update: if member() && (reactionOnly() || ownEdit());
         allow delete: if member() && mine();
       }
     }
