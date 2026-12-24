@@ -2118,7 +2118,7 @@
       return `Add "${window.location.hostname || "localhost"}" to Firebase Console -> Authentication -> Settings -> Authorized domains for project chat-ledger-21b02.`;
     }
     if (code === "auth/operation-not-allowed") {
-      return "Enable Google sign-in under Firebase Console -> Authentication -> Sign-in method for project chat-ledger-21b02.";
+      return "This sign-in method is disabled in Firebase Authentication for project chat-ledger-21b02. Enable the corresponding provider (Email/Password or Google) under Authentication -> Sign-in method.";
     }
     if (code === "auth/invalid-api-key") {
       return "The Firebase Web API Key is invalid for project chat-ledger-21b02. Check your Web App config.";

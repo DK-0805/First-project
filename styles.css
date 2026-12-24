@@ -2802,3 +2802,184 @@ button {
 .comment-like{background:none;border:0;cursor:pointer;font-size:12px;color:var(--ink-muted);padding:4px 0}
 [contenteditable].composer-textarea{min-height:90px;white-space:pre-wrap}
 [contenteditable].composer-textarea:empty::before{content:attr(data-placeholder);color:var(--ink-muted)}
+
+@media (max-width: 600px) {
+  .header-inner {
+    gap: 8px;
+  }
+
+  .brand-mark {
+    min-width: 0;
+    gap: 6px;
+    flex: 1 1 auto;
+  }
+
+  .brand-icon,
+  .brand-icon svg {
+    width: 34px;
+    height: 34px;
+  }
+
+  .brand-wordmark {
+    font-size: 18px;
+    white-space: nowrap;
+  }
+
+  .header-actions {
+    min-width: 0;
+    gap: 6px;
+  }
+
+  #headerStartFreeBtn,
+  #headerDashboardBtn {
+    display: none !important;
+  }
+
+  .header-user-wrap .user-chip-btn {
+    max-width: 40px;
+    padding: 4px;
+  }
+
+  .header-user-wrap .user-chip-name {
+    display: none;
+  }
+
+  .dashboard-section {
+    min-height: calc(100vh - var(--header-h));
+    min-height: calc(100dvh - var(--header-h));
+    padding: 16px 0 32px;
+  }
+
+  #dashboardView .container,
+  .dash-layout,
+  .dash-center-shell {
+    min-width: 0;
+  }
+
+  .dash-nav-btn {
+    flex: 0 0 auto;
+    padding: 9px 10px;
+    gap: 8px;
+  }
+
+  .dash-center-shell {
+    border-radius: 16px;
+  }
+
+  .dash-feed-header {
+    padding: 14px 12px;
+  }
+
+  .dash-search-bar {
+    padding: 10px 12px;
+  }
+
+  .dash-composer,
+  .thread-post {
+    grid-template-columns: 34px minmax(0, 1fr);
+    gap: 10px;
+    padding: 14px 12px;
+  }
+
+  .welcome {
+    margin: 12px;
+    padding: 14px;
+  }
+
+  .welcome-stats {
+    gap: 14px;
+  }
+
+  .post-head,
+  .comment-form {
+    flex-wrap: wrap;
+  }
+
+  .comment-form input {
+    flex: 1 1 160px;
+    min-width: 0;
+  }
+
+  .modal-backdrop {
+    padding: 12px;
+  }
+
+  .modal-card {
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+    padding: 22px 18px;
+    border-radius: 16px;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  #authModal .modal-card > div:first-of-type {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-right: 32px !important;
+  }
+
+  #authModal .segmented-control {
+    max-width: 100%;
+  }
+
+  #authModal .seg-btn {
+    padding: 7px 10px;
+  }
+
+  #authFormContainer form > div:first-child {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+
+  #authFormContainer .field-group {
+    min-width: 0;
+  }
+
+  #authFormContainer .field-input,
+  #authFormContainer .btn {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  #authFormContainer .btn {
+    white-space: normal;
+  }
+
+  .toast {
+    right: 12px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    left: 12px;
+    width: auto;
+  }
+}
+
+@media (max-width: 360px) {
+  .container {
+    padding-right: 12px;
+    padding-left: 12px;
+  }
+
+  .brand-icon,
+  .brand-icon svg {
+    width: 30px;
+    height: 30px;
+  }
+
+  .brand-wordmark {
+    font-size: 16px;
+  }
+
+  .theme-toggle-btn {
+    width: 34px;
+    height: 34px;
+  }
+
+  .mobile-menu-btn {
+    width: 36px;
+    height: 36px;
+  }
+
+  .modal-card {
+    padding: 20px 14px;
+  }
+}
