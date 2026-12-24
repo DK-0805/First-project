@@ -2471,6 +2471,13 @@
   initFirebaseAuth();
   syncAuthUI();
 
+  const requestedAuthMode = new URLSearchParams(window.location.search).get("auth");
+  if (requestedAuthMode === "login" || requestedAuthMode === "signup") {
+    state.authMode = requestedAuthMode;
+    renderAuthForm();
+    openModal("authModal");
+  }
+
   window.addEventListener("chatledger-firestore-ready", () => {
     if (state.currentUser) {
       subscribeCommunityPosts();
