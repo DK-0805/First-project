@@ -2830,6 +2830,10 @@ button {
     gap: 6px;
   }
 
+  .landing-dashboard-link {
+    display: none;
+  }
+
   #headerStartFreeBtn,
   #headerDashboardBtn {
     display: none !important;
