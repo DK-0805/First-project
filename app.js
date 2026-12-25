@@ -1356,6 +1356,9 @@
       const tag = node.nodeName;
       if (tag === "BR") return "\n";
       const inner = Array.from(node.childNodes).map(walk).join("");
+      if (node.hasAttribute && node.hasAttribute("data-code-boundary")) {
+        return inner.replace(/^\u200b/, "");
+      }
       if (marks[tag]) return inner.split("\n").map((l) => l.replace(/^(\s*)(.*?)(\s*)$/, (m, a, t, b) => t ? a + marks[tag] + t + marks[tag] + b : m)).join("\n");
       const lines = (prefix) => "\n" + inner.replace(/^\n+|\n+$/g, "").split("\n").map((l) => prefix + l).join("\n") + "\n";
       if (tag === "LI") return lines("- ");
@@ -1563,38 +1566,59 @@
     } else if (state.composerCodeMode || selectedCode) {
       state.composerCodeMode = false;
       if (selectedCode) {
-        if (!selectedCode.textContent && !selectedCode.children.length) {
-          const parent = selectedCode.parentNode;
-          const offset = Array.prototype.indexOf.call(
-            parent.childNodes,
-            selectedCode
-          );
-          parent.removeChild(selectedCode);
-          range = document.createRange();
-          range.setStart(parent, Math.min(offset, parent.childNodes.length));
-        } else {
-          range = document.createRange();
-          range.setStartAfter(selectedCode);
-        }
+        const boundary = document.createElement("span");
+        boundary.setAttribute("data-code-boundary", "");
+        const cursor = document.createTextNode("\u200b");
+        boundary.appendChild(cursor);
+        selectedCode.parentNode.insertBefore(boundary, selectedCode.nextSibling);
+        range = document.createRange();
+        range.setStart(cursor, 1);
         range.collapse(true);
         selection.removeAllRanges();
         selection.addRange(range);
       }
     } else {
-      const code = document.createElement("code");
-      const cursor = document.createTextNode("");
-      code.appendChild(cursor);
-      range.insertNode(code);
-      range = document.createRange();
-      range.setStart(cursor, 0);
-      range.collapse(true);
-      selection.removeAllRanges();
-      selection.addRange(range);
       state.composerCodeMode = true;
     }
 
     const button = ed.parentElement.querySelector('[data-fmt="code"]');
     if (button) button.classList.toggle("active", state.composerCodeMode);
+    state.composerText = toMarkdown(ed);
+    updateComposerCount();
+  }
+
+  function insertComposerCodeText(ed, text) {
+    if (!text) return;
+    const selection = window.getSelection();
+    if (!selection || !selection.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    const codeAt = (node) => {
+      const element = node && (node.nodeType === 1 ? node : node.parentElement);
+      const code = element && element.closest("code");
+      return code && ed.contains(code) ? code : null;
+    };
+    const startCode = codeAt(range.startContainer);
+    const endCode = codeAt(range.endContainer);
+    const code = startCode && (range.collapsed || startCode === endCode)
+      ? startCode
+      : null;
+    const textNode = document.createTextNode(text);
+    range.deleteContents();
+    if (code) {
+      range.insertNode(textNode);
+    } else {
+      const newCode = document.createElement("code");
+      newCode.appendChild(textNode);
+      range.insertNode(newCode);
+    }
+
+    const caret = document.createRange();
+    caret.setStartAfter(textNode);
+    caret.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(caret);
+    state.composerText = toMarkdown(ed);
+    updateComposerCount();
   }
 
   function insertComposerEmoji(emoji) {
@@ -2076,6 +2100,21 @@
     const composerIn = document.getElementById("postComposerInput");
     if (composerIn && wasTyping) { composerIn.focus(); const sel = window.getSelection(); sel.selectAllChildren(composerIn); sel.collapseToEnd(); }
     if (composerIn) {
+      composerIn.addEventListener("beforeinput", (e) => {
+        if (!state.composerCodeMode) return;
+        if (e.inputType !== "insertText") return;
+        const text = e.data;
+        if (text == null) return;
+        e.preventDefault();
+        insertComposerCodeText(composerIn, text);
+      });
+      composerIn.addEventListener("paste", (e) => {
+        if (!state.composerCodeMode) return;
+        const text = e.clipboardData && e.clipboardData.getData("text/plain");
+        if (text == null) return;
+        e.preventDefault();
+        insertComposerCodeText(composerIn, text);
+      });
       composerIn.addEventListener("input", (e) => {
         state.composerText = toMarkdown(e.currentTarget);
         updateComposerCount();
