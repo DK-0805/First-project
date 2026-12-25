@@ -26,7 +26,7 @@
   .welcome{margin:16px;padding:18px;border:1px solid var(--border-light);border-radius:14px;background:linear-gradient(135deg,rgba(16,185,129,.14),transparent)}
   .welcome-stats{display:flex;gap:24px;margin:12px 0;flex-wrap:wrap}.welcome-stats b{display:block;font-size:22px}
   .welcome p,.welcome details{font-size:13px;color:var(--ink-muted)}
-  @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+  @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
   </style>
   <style>#headerSignOutBtn,#mobileSignOutBtn,#profileSignOutBtn{display:none!important}</style>
   <style>#dashBackLandingBtn,#dashBackLandingGate{display:none!important}.site-header .brand-mark{pointer-events:none}
@@ -36,6 +36,12 @@
   .mem-row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border-light);cursor:pointer}
   .prof-head{padding:22px;border-bottom:1px solid var(--border-light);display:flex;gap:16px;align-items:center;flex-wrap:wrap}
   .prof-stats{display:flex;gap:22px;margin-top:8px}.prof-stats b{display:block;font-size:18px}.prof-stats span{font-size:12.5px;color:var(--ink-muted)}
+  .profile-tabs{display:flex;gap:8px;padding:12px 0;overflow-x:auto;border-bottom:1px solid var(--border-light)}
+  .profile-tab{border:0;border-radius:999px;background:transparent;color:var(--ink-secondary);padding:7px 12px;cursor:pointer;font:inherit}
+  .profile-tab.active{background:var(--bg-subtle);color:var(--ink-primary);font-weight:700}
+  .thread-post-enter{animation:threadPostEnter .32s ease-out both}
+  @keyframes threadPostEnter{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:translateY(0)}}
+  .poll-option.selected{border-color:var(--emerald-600)!important}
   .edit-box{width:100%;min-height:90px;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--border-light);background:transparent;color:inherit}
   .toast-undo{margin-left:12px;background:none;border:0;color:#6ee7b7;font-weight:700;cursor:pointer}
   </style>
@@ -818,16 +824,19 @@
     import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
     import {
       getFirestore, collection, doc, setDoc, updateDoc, deleteDoc,
-      getDocsFromServer, getDoc, writeBatch, runTransaction, onSnapshot, query, orderBy, limit, arrayUnion, arrayRemove
+      getDocsFromServer, getDoc, getDocs, writeBatch, runTransaction, onSnapshot, query, orderBy, limit, where, arrayUnion, arrayRemove
     } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+    import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-storage.js";
 
     let activeDb = null;
+    let activeStorage = null;
 
     async function resolveDb(appCompat) {
       if (activeDb) return activeDb;
       // The app must come from the same SDK build as getFirestore.
       const app = initializeApp(appCompat.options);
       getAuth(app); // picks up the signed-in Google user
+      activeStorage = getStorage(app);
       for (const dbId of ["default", "(default)"]) {
         let candidate = null;
         try {
@@ -855,8 +864,49 @@
     window.CHATLEDGER_FIRESTORE = {
       setScope(id) { scope = id; },
       saveUser(u) { return setDoc(doc(activeDb, "users", u.uid), { displayName: u.displayName, photoURL: u.photoURL }, { merge: true }); },
+      saveProfile(uid, profile) { return setDoc(doc(activeDb, "users", uid), profile, { merge: true }); },
+      async isUsernameAvailable(username, uid) {
+        const result = await getDocs(query(collection(activeDb, "users"), where("username", "==", username), limit(1)));
+        return result.docs.every((item) => item.id === uid);
+      },
+      async uploadMedia(uid, postId, file, type) {
+        if (!activeStorage) throw new Error("storage-not-connected");
+        const safeName = file.name.replace(/[^A-Za-z0-9._-]/g, "_");
+        const extension = file.name.split(".").pop().toLowerCase();
+        const contentType = file.type || ({
+          jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp",
+          gif: "image/gif", heic: "image/heic", mp4: "video/mp4", mov: "video/quicktime",
+          webm: "video/webm"
+        }[extension] || "application/octet-stream");
+        const storagePath = `social-media/${uid}/${postId}/${Date.now()}-${safeName}`;
+        const mediaRef = storageRef(activeStorage, storagePath);
+        await uploadBytes(mediaRef, file, { contentType });
+        return { url: await getDownloadURL(mediaRef), type, storagePath, fileName: file.name, contentType };
+      },
+      async votePoll(postId, optionId, uid) {
+        await runTransaction(activeDb, async (tx) => {
+          const snap = await tx.get(ref(postId));
+          if (!snap.exists()) throw new Error("post-not-found");
+          const poll = snap.data().poll;
+          if (!poll || !Array.isArray(poll.options)) throw new Error("poll-not-found");
+          let selected = false;
+          const options = poll.options.map((option) => {
+            const voters = Array.isArray(option.voters) ? option.voters : [];
+            if (option.id === optionId) selected = true;
+            const next = voters.filter((voter) => voter !== uid);
+            if (option.id === optionId && !voters.includes(uid)) next.push(uid);
+            return { ...option, voters: next };
+          });
+          if (!selected) throw new Error("poll-option-not-found");
+          tx.update(ref(postId), { poll: { ...poll, options } });
+        });
+      },
       watchUser(uid, cb) {
         return onSnapshot(doc(activeDb, "users", uid), (s) => cb(s.exists() ? s.data() : {}), () => cb({}));
+      },
+      subscribeUsers(cb, onError) {
+        return onSnapshot(collection(activeDb, "users"),
+          (snap) => cb(snap.docs.map((d) => Object.assign({ uid: d.id }, d.data()))), onError);
       },
       async getUsers(uids) {
         const out = {};

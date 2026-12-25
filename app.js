@@ -51,6 +51,14 @@
     composerText: "",
     composerPreview: false,
     composerCodeMode: false,
+    composerMedia: [],
+    composerPoll: false,
+    composerPollQuestion: "",
+    composerPollOptions: ["", ""],
+    profileTab: "posts",
+    showProfileEditor: false,
+    people: [],
+    animatedPostId: null,
     emojiCat: "popular",
     emojiOpen: false,
     openComments: {},
@@ -1183,6 +1191,16 @@
       firestoreDb = db;
       watchCommunities();
       startUserSync();
+      if (!state.peopleUnsubscribe && bridge.subscribeUsers) {
+        state.peopleUnsubscribe = bridge.subscribeUsers((people) => {
+          state.people = people;
+          if (state.activeView === "dashboard" && !state.showProfileEditor) renderDashboard();
+        }, (err) => {
+          console.error("[ChatLedger] Could not load community members:", err);
+          if (!state.peopleErrorShown) showToast("People suggestions could not load.");
+          state.peopleErrorShown = true;
+        });
+      }
       if (postsUnsubscribe) postsUnsubscribe();
     } catch (err) {
       state.postsMode = "local";
@@ -1393,7 +1411,12 @@
       s = s.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g, "$1<em>$2</em>");
       s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
       s = s.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
-      return s;
+      return s.split(/(<[^>]+>)/g).map((part) => {
+        if (part.startsWith("<")) return part;
+        return part
+          .replace(/(^|[\s(])#([A-Za-z0-9_]+)/g, '$1<a href="#dashboard" class="post-tag" data-post-tag="#$2">#$2</a>')
+          .replace(/(^|[\s(])@([A-Za-z0-9._]{1,24})/g, '$1<a href="#dashboard" class="post-tag" data-post-mention="$2">@$2</a>');
+      }).join("");
     };
 
     lines.forEach((line) => {
@@ -1640,8 +1663,22 @@
     if (!user) return;
     const text = state.composerText.trim();
     if (text.length > 600) return showToast("Posts are limited to 600 characters.");
-    if (!text) {
-      showToast("Write something before posting.");
+    const pollQuestion = state.composerPollQuestion.trim();
+    const pollOptions = state.composerPollOptions.map((option) => option.trim()).filter(Boolean);
+    if (state.composerPoll && (!pollQuestion || pollOptions.length < 2)) {
+      showToast("Add a poll question and at least two options.");
+      return;
+    }
+    if (!text && !state.composerMedia.length && !state.composerPoll) {
+      showToast("Add text, media, or a poll before posting.");
+      return;
+    }
+    if (state.composerMedia.length > 10) {
+      showToast("A thread can include up to 10 attachments.");
+      return;
+    }
+    if (state.composerMedia.length && !(window.CHATLEDGER_FIRESTORE && state.postsMode === "firestore")) {
+      showToast("Media posts need a connected Firebase account. Check your connection and try again.");
       return;
     }
     const newPost = {
@@ -1653,27 +1690,51 @@
       createdAtMs: Date.now(),
       likes: [],
       saves: [],
-      comments: []
+      comments: [],
+      reposts: [],
+      ...(state.composerPoll ? {
+        poll: {
+          question: pollQuestion,
+          options: pollOptions.map((option, index) => ({ id: `option-${index}`, text: option, voters: [] })),
+          endsAtMs: Date.now() + 7 * 24 * 60 * 60 * 1000
+        }
+      } : {})
     };
 
+    if (window.CHATLEDGER_FIRESTORE && state.postsMode === "firestore") {
+      try {
+        const media = [];
+        for (const attachment of state.composerMedia) {
+          const type = attachment.file.type.startsWith("video/") ? "video" :
+            attachment.file.type === "image/gif" ? "gif" : "image";
+          media.push(await window.CHATLEDGER_FIRESTORE.uploadMedia(
+            user.uid, newPost.id, attachment.file, type
+          ));
+        }
+        if (media.length) newPost.media = media;
+        await window.CHATLEDGER_FIRESTORE.setPost(newPost);
+      } catch (err) {
+        showToast("Could not upload or publish: " + ((err && (err.code || err.message)) || "error"));
+        return;
+      }
+    }
+    state.composerMedia.forEach((item) => URL.revokeObjectURL(item.previewUrl));
+    state.composerMedia = [];
+    state.composerPoll = false;
+    state.composerPollQuestion = "";
+    state.composerPollOptions = ["", ""];
     state.composerText = "";
     state.composerPreview = false;
     state.composerCodeMode = false;
     state.emojiOpen = false;
-    state.posts = [newPost, ...state.posts];
+    state.posts = [newPost, ...state.posts.filter((post) => post.id !== newPost.id)];
+    state.animatedPostId = newPost.id;
     saveLocalPosts(state.posts);
     renderDashboard();
-
-    if (window.CHATLEDGER_FIRESTORE && state.postsMode === "firestore") {
-      try {
-        await window.CHATLEDGER_FIRESTORE.setPost(newPost);
-        showToast("Post published!");
-      } catch (err) {
-        showToast("Could not sync post: " + ((err && err.code) || "error"));
-      }
-    } else {
-      showToast("Saved on this device only: database not connected.");
-    }
+    setTimeout(() => { state.animatedPostId = null; }, 450);
+    showToast(window.CHATLEDGER_FIRESTORE && state.postsMode === "firestore"
+      ? "Post published!"
+      : "Saved on this device only: database not connected.");
   }
 
   async function togglePostReaction(postId, field) {
@@ -1691,6 +1752,7 @@
       if (exists) showToast("Removed from Saved posts", "Undo", () => togglePostReaction(postId, "saves"));
       else showToast("Saved! View anytime in the Saved tab.");
     }
+    if (field === "reposts") showToast(exists ? "Repost removed." : "Reposted to your profile.");
 
     if (window.CHATLEDGER_FIRESTORE && state.postsMode === "firestore") {
       try {
@@ -1760,6 +1822,10 @@
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',
     heart: '<path d="M12 21C5 16 3 12 3 8.500a4.500 4.500 0 019-1 4.500 4.500 0 019 1c0 3.500-2 7.500-9 12.500z"/>',
     chat: '<path d="M21 12a8 8 0 01-8 8H4l2-3a8 8 0 1115-5z"/>',
+    image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="M21 15l-5-5L5 20"/>',
+    camera: '<path d="M4 7h3l2-3h6l2 3h3a2 2 0 012 2v9a2 2 0 01-2 2H4a2 2 0 01-2-2V9a2 2 0 012-2z"/><circle cx="12" cy="13" r="3"/>',
+    repeat: '<path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 013-3h15M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 01-3 3H3"/>',
+    share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 10.7l6.8-4.4M8.6 13.3l6.8 4.4"/>',
     smile: '<circle cx="12" cy="12" r="9"/><path d="M8 14c2 3 6 3 8 0M9 9h.01M15 9h.01"/>',
     bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/>',
@@ -1804,10 +1870,25 @@
     const samplePost = allPosts.find((p) => p.authorUid === profileUid) || {};
     const profName = pu.displayName || (isOwnProfile ? user.displayName : "") || samplePost.authorName || "Member";
     const profPhoto = pu.photoURL || (isOwnProfile ? user.photoURL : "") || samplePost.authorPhoto || "";
+    const profUsername = pu.username || "";
+    const profBio = pu.bio || "";
+    const profWebsite = pu.website || "";
+    const profLocation = pu.location || "";
+    const profCover = pu.coverPhotoURL || "";
     const followers = pu.followers || [];
     const following = pu.following || [];
     const iFollow = followers.includes(user.uid);
-    let visiblePosts = state.dashTab === "saved" ? savedPosts : state.dashTab === "profile" ? allPosts.filter((p) => p.authorUid === profileUid) : allPosts;
+    const profilePosts = allPosts.filter((p) => p.authorUid === profileUid);
+    const profileReplies = allPosts.filter((p) => (p.comments || []).some((comment) => comment.authorUid === profileUid));
+    const profileReposts = allPosts.filter((p) => (p.reposts || []).includes(profileUid));
+    const isProfileReplyView = state.dashTab === "profile" && state.profileTab === "replies";
+    let visiblePosts = state.dashTab === "saved" ? savedPosts
+      : state.dashTab === "profile" ? (
+        state.profileTab === "media" ? profilePosts.filter((p) => (p.media || []).length)
+          : state.profileTab === "reposts" ? profileReposts
+            : state.profileTab === "replies" ? profileReplies : profilePosts
+      )
+        : allPosts;
     const q = state.dashSearch.trim().toLowerCase();
     if (q) {
       visiblePosts = visiblePosts.filter((p) =>
@@ -1819,10 +1900,42 @@
     const topSaved = [...allPosts]
       .sort((a, b) => ((b.saves || []).length + (b.likes || []).length) - ((a.saves || []).length + (a.likes || []).length))
       .slice(0, 3);
+    const suggestionsHtml = state.people
+      .filter((person) => person.uid !== user.uid && !(pu.following || []).includes(person.uid))
+      .slice(0, 5);
 
     const renderAvatar = (name, photo) => {
       if (photo) return `<img src="${escapeHtml(photo)}" alt="${escapeHtml(name || "User")}" referrerpolicy="no-referrer" />`;
       return escapeHtml((name || "U").trim().charAt(0).toUpperCase());
+    };
+    const renderPostMedia = (post) => {
+      const media = Array.isArray(post.media) ? post.media : [];
+      if (!media.length) return "";
+      return `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:7px;margin-top:10px;">${media.map((item) => {
+        const url = escapeHtml(item.url || "");
+        return item.type === "video"
+          ? `<video src="${url}" controls playsinline preload="metadata" style="width:100%;max-height:300px;border-radius:12px;background:#111;"></video>`
+          : `<a href="${url}" target="_blank" rel="noopener noreferrer" aria-label="View attached media"><img src="${url}" alt="${escapeHtml(item.fileName || "Post attachment")}" loading="lazy" style="width:100%;max-height:340px;object-fit:cover;border-radius:12px;"></a>`;
+      }).join("")}</div>`;
+    };
+    const renderPostPoll = (post) => {
+      const poll = post.poll;
+      if (!poll || !Array.isArray(poll.options)) return "";
+      const total = poll.options.reduce((sum, option) => sum + (Array.isArray(option.voters) ? option.voters.length : 0), 0);
+      const voted = poll.options.find((option) => (option.voters || []).includes(user.uid));
+      const ended = Number(poll.endsAtMs || 0) > 0 && Number(poll.endsAtMs) <= Date.now();
+      return `<div class="post-poll" style="border:1px solid var(--border-light);border-radius:12px;padding:12px;margin-top:10px;">
+        <strong>${escapeHtml(poll.question || "Poll")}</strong>
+        ${poll.options.map((option) => {
+          const voters = Array.isArray(option.voters) ? option.voters : [];
+          const percent = total ? Math.round(voters.length / total * 100) : 0;
+          return `<button type="button" class="poll-option ${voted && voted.id === option.id ? "selected" : ""}" data-vote-poll="${escapeHtml(post.id)}" data-poll-option="${escapeHtml(option.id)}" ${ended ? "disabled" : ""} style="display:block;width:100%;text-align:left;border:1px solid var(--border-light);border-radius:8px;padding:9px 10px;margin-top:7px;background:var(--bg-elevated);color:var(--ink-primary);">
+            <span style="display:flex;justify-content:space-between;gap:8px;"><span>${escapeHtml(option.text || "")}</span><span>${total ? `${percent}%` : ""}</span></span>
+            ${total ? `<span style="display:block;height:3px;background:var(--bg-subtle);margin-top:7px;"><span style="display:block;height:3px;width:${percent}%;background:var(--emerald-600);"></span></span>` : ""}
+          </button>`;
+        }).join("")}
+        <small style="display:block;color:var(--ink-muted);margin-top:7px;">${total} vote${total === 1 ? "" : "s"}${ended ? " · Poll ended" : ""}</small>
+      </div>`;
     };
 
     const tabTitles = {
@@ -1830,9 +1943,46 @@
       saved: { title: "Saved", desc: "Posts from other members and yourself that you bookmarked." },
       profile: { title: isOwnProfile ? "My Profile" : profName, desc: isOwnProfile ? "Your details and everything you have posted." : "Posts shared by this member." }
     };
-    const meta = state.dashTab === "communities" ? { title: "Communities", desc: "Create or join a group." }
+    const meta = state.dashTab === "communities" ? { title: "Communities", desc: "Create or join a community." }
       : state.community ? { title: state.community.name, desc: "Only members see these posts." }
       : tabTitles[state.dashTab] || tabTitles.feed;
+    const profileEditorHtml = state.showProfileEditor && isOwnProfile ? `
+      <div class="ovl" id="profileEditOverlay" role="dialog" aria-modal="true" aria-label="Edit profile">
+        <form class="ovl-card" id="profileEditForm" style="width:min(560px,100%);">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+            <h3 style="margin:0;">Edit profile</h3>
+            <button type="button" class="btn btn-ghost btn-sm" id="closeProfileEdit">Close</button>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+            <label class="btn btn-secondary btn-sm">Profile photo<input id="profilePhotoInput" type="file" accept="image/*" hidden></label>
+            <label class="btn btn-secondary btn-sm">Cover photo<input id="profileCoverInput" type="file" accept="image/*" hidden></label>
+          </div>
+          <div id="profilePhotoName" style="font-size:12px;color:var(--ink-muted);margin-bottom:8px;"></div>
+          <label class="field-label" for="profileNameInput">Display name</label>
+          <input class="field-input" id="profileNameInput" maxlength="60" required value="${escapeHtml(pu.displayName || user.displayName || "")}">
+          <label class="field-label" for="profileUsernameInput" style="display:block;margin-top:8px;">Username</label>
+          <input class="field-input" id="profileUsernameInput" maxlength="24" placeholder="yourname" value="${escapeHtml(profUsername)}">
+          <label class="field-label" for="profileBioInput" style="display:block;margin-top:8px;">Bio</label>
+          <textarea class="edit-box" id="profileBioInput" maxlength="160" style="min-height:70px;">${escapeHtml(profBio)}</textarea>
+          <label class="field-label" for="profileWebsiteInput" style="display:block;margin-top:8px;">Website</label>
+          <input class="field-input" id="profileWebsiteInput" maxlength="120" type="url" placeholder="https://example.com" value="${escapeHtml(profWebsite)}">
+          <label class="field-label" for="profileLocationInput" style="display:block;margin-top:8px;">Location</label>
+          <input class="field-input" id="profileLocationInput" maxlength="80" value="${escapeHtml(profLocation)}">
+          <button type="submit" class="btn btn-primary" id="saveProfileBtn" style="width:100%;margin-top:14px;">Save profile</button>
+        </form>
+      </div>` : "";
+    const suggestedPeopleHtml = state.dashTab === "feed" && suggestionsHtml.length ? `
+      <section style="padding:12px 0;">
+        <strong style="display:block;margin-bottom:8px;">People to follow</strong>
+        <div style="display:flex;gap:8px;overflow-x:auto;">
+          ${suggestionsHtml.map((person) => `<div style="flex:0 0 145px;border:1px solid var(--border-light);border-radius:12px;background:var(--bg-elevated);padding:10px;text-align:center;">
+            <div class="user-avatar" style="width:42px;height:42px;margin:0 auto 6px;">${renderAvatar(person.displayName || "Member", person.photoURL || "")}</div>
+            <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;">${escapeHtml(person.displayName || "Member")}</strong>
+            ${person.username ? `<span style="display:block;font-size:11px;color:var(--ink-muted);">@${escapeHtml(person.username)}</span>` : ""}
+            <button type="button" class="btn btn-secondary btn-sm" data-follow-suggest="${escapeHtml(person.uid)}" style="margin-top:7px;">Follow</button>
+          </div>`).join("")}
+        </div>
+      </section>` : "";
 
     const composerHtml = (state.dashTab === "feed") ? `
       <div class="dash-composer">
@@ -1850,9 +2000,19 @@
           </div>
 
           ${state.composerPreview
-            ? `<div class="composer-preview-box post-body">${state.composerText.trim() ? formatPostHtml(state.composerText) : '<span style="color:var(--ink-muted);">Nothing to preview yet...</span>'}</div>`
+            ? `<div class="composer-preview-box post-body">${state.composerText.trim() ? formatPostHtml(state.composerText) : '<span style="color:var(--ink-muted);">Nothing to preview yet...</span>'}${state.composerMedia.length ? `<div style="display:flex;gap:8px;overflow-x:auto;margin-top:12px;">${state.composerMedia.map((item) => item.file.type.startsWith("video/") ? `<video src="${escapeHtml(item.previewUrl)}" controls style="max-width:180px;max-height:150px;border-radius:10px;"></video>` : `<img src="${escapeHtml(item.previewUrl)}" alt="Attachment preview" style="max-width:180px;max-height:150px;object-fit:cover;border-radius:10px;">`).join("")}</div>` : ""}${state.composerPoll ? `<div style="border:1px solid var(--border-light);border-radius:12px;padding:12px;margin-top:12px;"><strong>${escapeHtml(state.composerPollQuestion || "Poll question")}</strong>${state.composerPollOptions.filter(Boolean).map((option) => `<div style="padding:8px;border:1px solid var(--border-light);border-radius:8px;margin-top:6px;">${escapeHtml(option || "Option")}</div>`).join("")}</div>` : ""}</div>`
             : `<div id="postComposerInput" class="composer-textarea post-body" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="Start a thread...">${state.composerText ? formatPostHtml(state.composerText) : ""}</div>`
           }
+          <input type="file" id="composerMediaInput" accept="image/*,video/*" multiple hidden>
+          <input type="file" id="composerCameraInput" accept="image/*" capture="environment" hidden>
+          <input type="file" id="composerGifInput" accept=".gif,image/gif" hidden>
+          <input type="file" id="composerStickerInput" accept="image/*" hidden>
+          ${!state.composerPreview && state.composerMedia.length ? `<div style="display:flex;gap:8px;overflow-x:auto;margin-top:8px;">${state.composerMedia.map((item, index) => `<div style="position:relative;">${item.file.type.startsWith("video/") ? `<video src="${escapeHtml(item.previewUrl)}" muted style="width:82px;height:72px;object-fit:cover;border-radius:9px;"></video>` : `<img src="${escapeHtml(item.previewUrl)}" alt="Attachment" style="width:82px;height:72px;object-fit:cover;border-radius:9px;">`}<button type="button" class="btn btn-ghost btn-sm" data-remove-media="${index}" aria-label="Remove attachment" style="position:absolute;right:2px;top:2px;padding:2px 6px;background:var(--bg-elevated);">×</button></div>`).join("")}</div>` : ""}
+          ${state.composerPoll ? `<div style="border:1px solid var(--border-light);border-radius:12px;padding:12px;margin-top:10px;">
+            <input id="composerPollQuestion" class="field-input" maxlength="180" placeholder="Ask a poll question" value="${escapeHtml(state.composerPollQuestion)}">
+            ${state.composerPollOptions.map((option, index) => `<input class="field-input composer-poll-option" data-poll-option="${index}" maxlength="80" placeholder="Option ${index + 1}" value="${escapeHtml(option)}" style="margin-top:7px;">`).join("")}
+            <button type="button" class="btn btn-ghost btn-sm" id="addPollOptionBtn" style="margin-top:6px;">Add option</button>
+          </div>` : ""}
 
           <div class="format-toolbar">
             <div class="format-btn-group">
@@ -1863,6 +2023,11 @@
               <button type="button" class="format-btn" data-fmt="list" title="Bullet List (- item)">• List</button>
               <button type="button" class="format-btn" data-fmt="quote" title="Quote (> text)">❝</button>
               <button type="button" class="format-btn ${state.emojiOpen ? "active" : ""}" id="toggleEmojiBtn" title="Insert Emoji">${icon("smile")} Emoji</button>
+              <button type="button" class="format-btn" id="attachMediaBtn" title="Add photos or videos">${icon("image")} Media</button>
+              <button type="button" class="format-btn" id="takePhotoBtn" title="Take a photo">${icon("camera")} Camera</button>
+              <button type="button" class="format-btn" id="attachGifBtn" title="Add a GIF">GIF</button>
+              <button type="button" class="format-btn" id="attachStickerBtn" title="Add a sticker">Sticker</button>
+              <button type="button" class="format-btn ${state.composerPoll ? "active" : ""}" id="togglePollBtn" title="Add a poll">Poll</button>
             </div>
 
             <div style="display:flex; align-items:center; gap:10px;">
@@ -1889,11 +2054,11 @@
       </div>
     ` : "";
 
-    const feedBodyHtml = state.dashTab === "communities" ? communitiesHtml() : false ? "" : (visiblePosts.length === 0 ? `
+    const feedBodyHtml = state.dashTab === "communities" ? communitiesHtml() : (visiblePosts.length === 0 ? `
       <div class="dash-empty">
         <div style="font-size:32px; margin-bottom:8px;">${state.dashTab === "saved" ? icon("bookmark") : icon("chat")}</div>
         <h3 style="font-size:19px; margin-bottom:6px;">
-          ${state.dashTab === "saved" ? "No saved posts yet" : (q ? "No matching posts found" : "No posts yet")}
+          ${state.dashTab === "saved" ? "No saved posts yet" : state.dashTab === "profile" ? `No ${escapeHtml(state.profileTab)} yet` : (q ? "No matching posts found" : "No posts yet")}
         </h3>
         <p style="font-size:14px; color:var(--ink-muted); margin-bottom:16px;">
           ${state.dashTab === "saved"
@@ -1903,6 +2068,17 @@
         ${state.dashTab !== "feed" ? `<button type="button" class="btn btn-primary btn-sm" data-dash-tab="feed">Browse Home Feed →</button>` : ""}
       </div>
     ` : visiblePosts.map((post) => {
+      if (isProfileReplyView) {
+        const reply = (post.comments || []).find((comment) => comment.authorUid === profileUid);
+        if (!reply) return "";
+        return `<article class="thread-post">
+          <div class="thread-gutter"><div class="user-avatar">${renderAvatar(profName, profPhoto)}</div></div>
+          <div style="min-width:0;"><div class="post-head"><strong>${escapeHtml(profName)}</strong><span class="post-time"> replied to ${escapeHtml(post.authorName || "Member")}</span></div>
+            <div class="post-body">${formatPostHtml(reply.text || "")}</div>
+            <div style="font-size:12px;color:var(--ink-muted);margin-top:7px;">On: ${escapeHtml((post.content || "").slice(0, 130))}</div>
+          </div>
+        </article>`;
+      }
       const likesArr = post.likes || [];
       const savesArr = post.saves || [];
       const commentsArr = post.comments || [];
@@ -1913,7 +2089,7 @@
       const editing = state.editing && state.editing.id === post.id;
 
       return `
-        <article class="thread-post" data-post-id="${escapeHtml(post.id)}">
+        <article class="thread-post ${state.animatedPostId === post.id ? "thread-post-enter" : ""}" data-post-id="${escapeHtml(post.id)}">
           <div class="thread-gutter">
             <div class="user-avatar clickable" data-open-profile="${escapeHtml(post.authorUid || "")}" style="width:40px; height:40px;">${renderAvatar(post.authorName, post.authorPhoto)}</div>
             ${commentsOpen ? `<div class="thread-line"></div>` : ""}
@@ -1930,6 +2106,8 @@
 
             ${editing ? `<textarea class="edit-box" id="editBox" maxlength="600">${escapeHtml(state.editing.text)}</textarea>
               <div style="display:flex; gap:8px; margin-top:8px;"><button type="button" class="btn btn-primary btn-sm" data-edit-save="${escapeHtml(post.id)}">Save</button><button type="button" class="btn btn-ghost btn-sm" data-edit-cancel>Cancel</button></div>` : `<div class="post-body">${formatPostHtml(post.content)}</div>`}
+            ${renderPostMedia(post)}
+            ${renderPostPoll(post)}
 
             <div class="post-actions">
               <button type="button" class="post-action-btn ${isLiked ? "liked" : ""}" data-like-post="${escapeHtml(post.id)}" title="Like post">
@@ -1943,6 +2121,12 @@
               <button type="button" class="post-action-btn ${isSaved ? "saved" : ""}" data-save-post="${escapeHtml(post.id)}" title="Save post to Saved screen">
                 <span>${isSaved ? icon("bookmark", "currentColor") + " Saved" : icon("bookmark") + " Save"}</span>
                 <span class="mono">${savesArr.length}</span>
+              </button>
+              <button type="button" class="post-action-btn ${(post.reposts || []).includes(user.uid) ? "saved" : ""}" data-repost-post="${escapeHtml(post.id)}" title="Repost">
+                <span>${icon("repeat")}</span><span>${(post.reposts || []).length || "Repost"}</span>
+              </button>
+              <button type="button" class="post-action-btn" data-share-post="${escapeHtml(post.id)}" title="Share post">
+                <span>${icon("share")}</span><span>Share</span>
               </button>
             </div>
 
@@ -2020,15 +2204,20 @@
               </div>
               <details><summary>Community guidelines</summary>Be respectful, stay on topic and protect other people's privacy.</details>
             </div>` : ""}
+            ${suggestedPeopleHtml}
             ${composerHtml}
             <div>${state.dashTab === "profile" ? `<div class="prof-head">
+              ${profCover ? `<img src="${escapeHtml(profCover)}" alt="Profile cover" style="width:100%;height:130px;object-fit:cover;border-radius:12px;">` : ""}
               <div class="account-hero-avatar">${renderAvatar(profName, profPhoto)}</div>
               <div style="flex:1; min-width:180px;">
                 <strong style="font-size:20px; display:block;">${escapeHtml(profName)}</strong>
-                <div class="prof-stats"><div><b>${visiblePosts.length}</b><span>Posts</span></div><div><b>${followers.length}</b><span>Followers</span></div><div><b>${following.length}</b><span>Following</span></div>${isOwnProfile ? `<div><b>${totalLikesReceived}</b><span>Likes received</span></div>` : ""}</div>
+                ${profUsername ? `<span style="font-size:13px;color:var(--ink-muted);">@${escapeHtml(profUsername)}</span>` : ""}
+                ${profBio ? `<p style="margin:7px 0;color:var(--ink-secondary);">${escapeHtml(profBio)}</p>` : ""}
+                ${profWebsite || profLocation ? `<div style="font-size:12px;color:var(--ink-muted);">${profLocation ? `${escapeHtml(profLocation)} ` : ""}${profWebsite ? `<a href="${escapeHtml(profWebsite)}" target="_blank" rel="noopener noreferrer">${escapeHtml(profWebsite)}</a>` : ""}</div>` : ""}
+                <div class="prof-stats"><div><b>${profilePosts.length}</b><span>Posts</span></div><div><b>${followers.length}</b><span>Followers</span></div><div><b>${following.length}</b><span>Following</span></div><div><b>${profileReplies.reduce((sum, post) => sum + post.comments.filter((comment) => comment.authorUid === profileUid).length, 0)}</b><span>Replies</span></div>${isOwnProfile ? `<div><b>${totalLikesReceived}</b><span>Likes received</span></div>` : ""}</div>
               </div>
-              ${isOwnProfile ? "" : `<button type="button" class="btn ${iFollow ? "btn-secondary" : "btn-primary"} btn-sm" data-follow="${escapeHtml(profileUid)}">${iFollow ? "Unfollow" : "Follow"}</button>`}
-            </div>` : ""}${feedBodyHtml}</div>
+              ${isOwnProfile ? `<button type="button" class="btn btn-secondary btn-sm" id="editProfileBtn">Edit profile</button>` : `<button type="button" class="btn ${iFollow ? "btn-secondary" : "btn-primary"} btn-sm" data-follow="${escapeHtml(profileUid)}">${iFollow ? "Unfollow" : "Follow"}</button>`}
+            </div><div class="profile-tabs">${["posts", "replies", "media", "reposts"].map((tab) => `<button type="button" class="profile-tab ${state.profileTab === tab ? "active" : ""}" data-profile-tab="${tab}">${tab.charAt(0).toUpperCase() + tab.slice(1)}</button>`).join("")}</div>` : ""}${feedBodyHtml}</div>
           </div>
 
           <!-- Right Community Insights Rail -->
@@ -2048,6 +2237,7 @@
           </aside>
         </div>
       </div>
+      ${profileEditorHtml}
     `;
 
     // Wire Dashboard events cleanly
@@ -2062,6 +2252,108 @@
     container.querySelectorAll("[data-open-profile]").forEach((el) => el.addEventListener("click", () => openProfile(el.dataset.openProfile)));
     container.querySelectorAll("[data-members]").forEach((el) => el.addEventListener("click", () => openMembers(el.dataset.members)));
     container.querySelectorAll("[data-follow]").forEach((el) => el.addEventListener("click", () => toggleFollow(el.dataset.follow, iFollow)));
+    container.querySelectorAll("[data-follow-suggest]").forEach((el) => el.addEventListener("click", async () => {
+      try {
+        await window.CHATLEDGER_FIRESTORE.setFollow(user.uid, el.dataset.followSuggest, true);
+      } catch (err) {
+        showToast("Could not follow this person: " + ((err && err.code) || "error"));
+      }
+    }));
+    container.querySelectorAll("[data-profile-tab]").forEach((el) => el.addEventListener("click", () => {
+      state.profileTab = el.dataset.profileTab;
+      renderDashboard();
+    }));
+    container.querySelectorAll("[data-post-tag]").forEach((el) => el.addEventListener("click", (event) => {
+      event.preventDefault();
+      if (state.community) openCommunity(null);
+      state.dashTab = "feed";
+      state.dashSearch = el.dataset.postTag.toLowerCase();
+      renderDashboard();
+    }));
+    container.querySelectorAll("[data-post-mention]").forEach((el) => el.addEventListener("click", (event) => {
+      event.preventDefault();
+      const handle = el.dataset.postMention.toLowerCase();
+      const person = state.people.find((item) => (item.username || "").toLowerCase() === handle);
+      if (person) openProfile(person.uid);
+      else showToast(`No profile found for @${handle}.`);
+    }));
+    const editProfileBtn = document.getElementById("editProfileBtn");
+    if (editProfileBtn) editProfileBtn.addEventListener("click", () => {
+      state.showProfileEditor = true;
+      renderDashboard();
+    });
+    const closeProfileEdit = document.getElementById("closeProfileEdit");
+    if (closeProfileEdit) closeProfileEdit.addEventListener("click", () => {
+      state.showProfileEditor = false;
+      renderDashboard();
+    });
+    const profileOverlay = document.getElementById("profileEditOverlay");
+    if (profileOverlay) profileOverlay.addEventListener("click", (event) => {
+      if (event.target === profileOverlay) {
+        state.showProfileEditor = false;
+        renderDashboard();
+      }
+    });
+    let profilePhotoFile = null;
+    let profileCoverFile = null;
+    const profilePhotoInput = document.getElementById("profilePhotoInput");
+    const profileCoverInput = document.getElementById("profileCoverInput");
+    const profilePhotoName = document.getElementById("profilePhotoName");
+    if (profilePhotoInput) profilePhotoInput.addEventListener("change", () => {
+      profilePhotoFile = profilePhotoInput.files && profilePhotoInput.files[0] || null;
+      if (profilePhotoName) profilePhotoName.textContent = profilePhotoFile ? `Photo selected: ${profilePhotoFile.name}` : "";
+    });
+    if (profileCoverInput) profileCoverInput.addEventListener("change", () => {
+      profileCoverFile = profileCoverInput.files && profileCoverInput.files[0] || null;
+      if (profilePhotoName && profileCoverFile) profilePhotoName.textContent = `${profilePhotoName.textContent}${profilePhotoName.textContent ? " · " : ""}Cover selected: ${profileCoverFile.name}`;
+    });
+    const profileEditForm = document.getElementById("profileEditForm");
+    if (profileEditForm) profileEditForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const username = document.getElementById("profileUsernameInput").value.trim().replace(/^@/, "").toLowerCase();
+      const displayName = document.getElementById("profileNameInput").value.trim();
+      const websiteInput = document.getElementById("profileWebsiteInput").value.trim();
+      const website = websiteInput && !/^https?:\/\//i.test(websiteInput) ? `https://${websiteInput}` : websiteInput;
+      if (!displayName) return showToast("Enter a display name.");
+      if (username && !/^[a-z0-9._]{3,24}$/.test(username)) return showToast("Username must be 3–24 letters, numbers, dots, or underscores.");
+      for (const file of [profilePhotoFile, profileCoverFile]) {
+        if (file && file.size > 15 * 1024 * 1024) return showToast("Profile photos must be 15 MB or smaller.");
+      }
+      const saveButton = document.getElementById("saveProfileBtn");
+      saveButton.disabled = true;
+      saveButton.textContent = "Saving…";
+      try {
+        const bridge = window.CHATLEDGER_FIRESTORE;
+        if (!bridge || state.postsMode !== "firestore") throw new Error("Connect to Firebase before saving profile changes.");
+        if (username && username !== (state.users[user.uid] || {}).username &&
+            !await bridge.isUsernameAvailable(username, user.uid)) {
+          throw new Error("That username is already taken.");
+        }
+        let photoURL = (state.users[user.uid] || {}).photoURL || user.photoURL || "";
+        let coverPhotoURL = (state.users[user.uid] || {}).coverPhotoURL || "";
+        if (profilePhotoFile) photoURL = (await bridge.uploadMedia(user.uid, "profile-avatar", profilePhotoFile, "image")).url;
+        if (profileCoverFile) coverPhotoURL = (await bridge.uploadMedia(user.uid, "profile-cover", profileCoverFile, "image")).url;
+        const profile = {
+          displayName,
+          photoURL,
+          username,
+          bio: document.getElementById("profileBioInput").value.trim(),
+          website,
+          location: document.getElementById("profileLocationInput").value.trim(),
+          coverPhotoURL
+        };
+        await bridge.saveProfile(user.uid, profile);
+        if (firebase.auth().currentUser) await firebase.auth().currentUser.updateProfile({ displayName, photoURL });
+        state.users[user.uid] = { ...(state.users[user.uid] || {}), ...profile };
+        state.showProfileEditor = false;
+        renderDashboard();
+        showToast("Profile updated.");
+      } catch (err) {
+        showToast("Could not save your profile: " + ((err && (err.code || err.message)) || "error"));
+        saveButton.disabled = false;
+        saveButton.textContent = "Save profile";
+      }
+    });
     container.querySelectorAll("[data-edit-post]").forEach((el) => el.addEventListener("click", () => {
       const p = state.posts.find((x) => x.id === el.dataset.editPost);
       if (p) { state.editing = { id: p.id, text: p.content }; renderDashboard(); }
@@ -2171,12 +2463,121 @@
 
     const pubBtn = document.getElementById("publishPostBtn");
     if (pubBtn) pubBtn.addEventListener("click", publishCommunityPost);
+    const mediaInput = document.getElementById("composerMediaInput");
+    const cameraInput = document.getElementById("composerCameraInput");
+    const gifInput = document.getElementById("composerGifInput");
+    const stickerInput = document.getElementById("composerStickerInput");
+    const collectMedia = (input, forcedType) => {
+      if (!input) return;
+      input.addEventListener("change", () => {
+        const files = Array.from(input.files || []);
+        input.value = "";
+        const accepted = [];
+        for (const file of files) {
+          const video = file.type.startsWith("video/");
+          const limit = video ? 50 * 1024 * 1024 : 15 * 1024 * 1024;
+          if (file.size > limit) {
+            showToast(video ? "Videos must be 50 MB or smaller." : "Images must be 15 MB or smaller.");
+            continue;
+          }
+          if (!video && !file.type.startsWith("image/")) {
+            showToast("Choose an image or video file.");
+            continue;
+          }
+          if (forcedType === "gif" && file.type !== "image/gif" && !file.name.toLowerCase().endsWith(".gif")) {
+            showToast("Choose a GIF file to attach.");
+            continue;
+          }
+          accepted.push({
+            file,
+            type: forcedType || (video ? "video" : file.type === "image/gif" ? "gif" : "image"),
+            previewUrl: URL.createObjectURL(file)
+          });
+        }
+        if (state.composerMedia.length + accepted.length > 10) {
+          accepted.forEach((item) => URL.revokeObjectURL(item.previewUrl));
+          showToast("A thread can include up to 10 attachments.");
+          return;
+        }
+        state.composerMedia.push(...accepted);
+        renderDashboard();
+      });
+    };
+    collectMedia(mediaInput);
+    collectMedia(cameraInput);
+    collectMedia(gifInput, "gif");
+    collectMedia(stickerInput, "sticker");
+    const attachMediaBtn = document.getElementById("attachMediaBtn");
+    if (attachMediaBtn) attachMediaBtn.addEventListener("click", () => mediaInput && mediaInput.click());
+    const takePhotoBtn = document.getElementById("takePhotoBtn");
+    if (takePhotoBtn) takePhotoBtn.addEventListener("click", () => cameraInput && cameraInput.click());
+    const attachGifBtn = document.getElementById("attachGifBtn");
+    if (attachGifBtn) attachGifBtn.addEventListener("click", () => gifInput && gifInput.click());
+    const attachStickerBtn = document.getElementById("attachStickerBtn");
+    if (attachStickerBtn) attachStickerBtn.addEventListener("click", () => stickerInput && stickerInput.click());
+    container.querySelectorAll("[data-remove-media]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const [item] = state.composerMedia.splice(Number(button.dataset.removeMedia), 1);
+        if (item) URL.revokeObjectURL(item.previewUrl);
+        renderDashboard();
+      });
+    });
+    const pollBtn = document.getElementById("togglePollBtn");
+    if (pollBtn) pollBtn.addEventListener("click", () => {
+      state.composerPoll = !state.composerPoll;
+      renderDashboard();
+    });
+    const pollQuestionInput = document.getElementById("composerPollQuestion");
+    if (pollQuestionInput) pollQuestionInput.addEventListener("input", () => {
+      state.composerPollQuestion = pollQuestionInput.value;
+    });
+    container.querySelectorAll("[data-poll-option]").forEach((input) => {
+      input.addEventListener("input", () => {
+        state.composerPollOptions[Number(input.dataset.pollOption)] = input.value;
+      });
+    });
+    const addPollOptionBtn = document.getElementById("addPollOptionBtn");
+    if (addPollOptionBtn) addPollOptionBtn.addEventListener("click", () => {
+      if (state.composerPollOptions.length >= 4) return showToast("A poll can have up to four options.");
+      state.composerPollOptions.push("");
+      renderDashboard();
+    });
 
     container.querySelectorAll("[data-like-post]").forEach((btn) => {
       btn.addEventListener("click", () => togglePostReaction(btn.dataset.likePost, "likes"));
     });
     container.querySelectorAll("[data-save-post]").forEach((btn) => {
       btn.addEventListener("click", () => togglePostReaction(btn.dataset.savePost, "saves"));
+    });
+    container.querySelectorAll("[data-repost-post]").forEach((btn) => {
+      btn.addEventListener("click", () => togglePostReaction(btn.dataset.repostPost, "reposts"));
+    });
+    container.querySelectorAll("[data-share-post]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const post = state.posts.find((item) => item.id === btn.dataset.sharePost);
+        if (!post) return;
+        const url = `${window.location.origin}${window.location.pathname}#dashboard`;
+        try {
+          if (navigator.share) await navigator.share({ title: "ChatLedger post", text: post.content || "Check out this post", url });
+          else {
+            await navigator.clipboard.writeText(`${post.content || "Check out this post"}\n${url}`);
+            showToast("Post link copied.");
+          }
+        } catch (err) {
+          if (err.name !== "AbortError") showToast("Could not share this post.");
+        }
+      });
+    });
+    container.querySelectorAll("[data-vote-poll]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        try {
+          await window.CHATLEDGER_FIRESTORE.votePoll(
+            button.dataset.votePoll, button.dataset.pollOption, user.uid
+          );
+        } catch (err) {
+          showToast("Could not submit your vote: " + ((err && (err.code || err.message)) || "error"));
+        }
+      });
     });
     container.querySelectorAll("[data-toggle-comments]").forEach((btn) => {
       btn.addEventListener("click", () => {

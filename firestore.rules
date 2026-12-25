@@ -4,13 +4,52 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     function mine() { return resource.data.authorUid == request.auth.uid; }
     function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
-    function reactionOnly() { return changed().hasOnly(['likes','saves','comments']); }
+    function reactionOnly() { return changed().hasOnly(['likes','saves','comments','reposts']); }
     function ownEdit() { return mine() && changed().hasOnly(['content','editedAtMs']); }
+    function validVoteChange(oldOption, newOption) {
+      return oldOption.id == newOption.id
+        && oldOption.text == newOption.text
+        && oldOption.voters is list
+        && newOption.voters is list
+        && newOption.voters.size() == newOption.voters.toSet().size()
+        && oldOption.voters.toSet().difference(newOption.voters.toSet()).hasOnly([request.auth.uid])
+        && newOption.voters.toSet().difference(oldOption.voters.toSet()).hasOnly([request.auth.uid]);
+    }
+    function oneVotePerMember(options) {
+      let uid = request.auth.uid;
+      return !(uid in options[0].voters && uid in options[1].voters)
+        && (options.size() < 3 || (!(uid in options[0].voters && uid in options[2].voters)
+          && !(uid in options[1].voters && uid in options[2].voters)))
+        && (options.size() < 4 || (!(uid in options[0].voters && uid in options[3].voters)
+          && !(uid in options[1].voters && uid in options[3].voters)
+          && !(uid in options[2].voters && uid in options[3].voters)));
+    }
+    function pollVoteOnly() {
+      let oldPoll = resource.data.poll;
+      let newPoll = request.resource.data.poll;
+      let oldOptions = oldPoll.options;
+      let newOptions = newPoll.options;
+      return changed().hasOnly(['poll'])
+        && oldPoll is map
+        && newPoll is map
+        && oldPoll.question == newPoll.question
+        && oldPoll.endsAtMs == newPoll.endsAtMs
+        && oldOptions is list
+        && newOptions is list
+        && oldOptions.size() >= 2
+        && oldOptions.size() <= 4
+        && newOptions.size() == oldOptions.size()
+        && validVoteChange(oldOptions[0], newOptions[0])
+        && validVoteChange(oldOptions[1], newOptions[1])
+        && (oldOptions.size() < 3 || validVoteChange(oldOptions[2], newOptions[2]))
+        && (oldOptions.size() < 4 || validVoteChange(oldOptions[3], newOptions[3]))
+        && oneVotePerMember(newOptions);
+    }
 
     match /posts/{postId} {
       allow read: if signedIn();
       allow create: if signedIn() && request.resource.data.authorUid == request.auth.uid;
-      allow update: if signedIn() && (reactionOnly() || ownEdit());
+      allow update: if signedIn() && (reactionOnly() || ownEdit() || pollVoteOnly());
       allow delete: if signedIn() && mine();
     }
 
@@ -40,7 +79,7 @@ service cloud.firestore {
         }
         allow read: if member();
         allow create: if member() && request.resource.data.authorUid == request.auth.uid;
-        allow update: if member() && (reactionOnly() || ownEdit());
+        allow update: if member() && (reactionOnly() || ownEdit() || pollVoteOnly());
         allow delete: if member() && mine();
       }
     }
