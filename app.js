@@ -50,6 +50,7 @@
     dashSearch: "",
     composerText: "",
     composerPreview: false,
+    composerCodeMode: false,
     emojiCat: "popular",
     emojiOpen: false,
     openComments: {},
@@ -1458,15 +1459,142 @@
     if (!ed) return;
     ed.focus();
     if (kind === "code") {
-      const text = String(window.getSelection()) || "code";
-      document.execCommand("insertHTML", false, `<code>${escapeHtml(text)}</code>&nbsp;`);
+      applyComposerCodeFormat(ed);
     } else if (kind === "quote") {
-      document.execCommand("formatBlock", false, "blockquote");
+      const selection = window.getSelection();
+      const quote = composerQuoteAt(ed, selection);
+      if (quote && ed.contains(quote)) {
+        const parent = quote.parentNode;
+        if (!quote.textContent && !quote.children.length) {
+          const paragraph = document.createElement("div");
+          paragraph.appendChild(document.createElement("br"));
+          parent.replaceChild(paragraph, quote);
+          const range = document.createRange();
+          range.setStart(paragraph, 0);
+          range.collapse(true);
+          selection.removeAllRanges();
+          selection.addRange(range);
+        } else {
+          const currentRange = selection.rangeCount
+            ? selection.getRangeAt(0).cloneRange()
+            : null;
+          while (quote.firstChild) parent.insertBefore(quote.firstChild, quote);
+          parent.removeChild(quote);
+          if (currentRange) {
+            selection.removeAllRanges();
+            selection.addRange(currentRange);
+          }
+        }
+      } else {
+        document.execCommand("formatBlock", false, "blockquote");
+      }
     } else {
       document.execCommand({ bold: "bold", italic: "italic", strike: "strikeThrough", list: "insertUnorderedList" }[kind]);
     }
     state.composerText = toMarkdown(ed);
     updateComposerCount();
+  }
+
+  function composerQuoteAt(ed, selection) {
+    if (!selection) return null;
+    const quoteAt = (node) => {
+      const element = node && (node.nodeType === 1 ? node : node.parentElement);
+      const quote = element && element.closest("blockquote");
+      return quote && ed.contains(quote) ? quote : null;
+    };
+    const directQuote =
+      quoteAt(selection.anchorNode) || quoteAt(selection.focusNode);
+    if (directQuote) return directQuote;
+
+    for (const node of [selection.anchorNode, selection.focusNode]) {
+      if (node !== ed) continue;
+      const offset = selection.anchorOffset;
+      const candidates = [ed.childNodes[offset], ed.childNodes[offset - 1]];
+      for (const candidate of candidates) {
+        const quote = quoteAt(candidate);
+        if (quote) return quote;
+      }
+    }
+
+    if (selection.rangeCount) {
+      const range = selection.getRangeAt(0);
+      for (const quote of ed.querySelectorAll("blockquote")) {
+        if (range.intersectsNode(quote)) return quote;
+      }
+    }
+    return null;
+  }
+
+  function applyComposerCodeFormat(ed) {
+    const selection = window.getSelection();
+    if (!selection) return;
+    let range = selection.rangeCount ? selection.getRangeAt(0) : null;
+    if (!range) {
+      range = document.createRange();
+      range.selectNodeContents(ed);
+      range.collapse(false);
+    }
+
+    const codeAt = (node) => {
+      const element = node && (node.nodeType === 1 ? node : node.parentElement);
+      const code = element && element.closest("code");
+      return code && ed.contains(code) ? code : null;
+    };
+    const selectedCode = codeAt(range.startContainer);
+    const endCode = codeAt(range.endContainer);
+
+    if (!range.collapsed && selectedCode && selectedCode === endCode) {
+      const parent = selectedCode.parentNode;
+      while (selectedCode.firstChild) {
+        parent.insertBefore(selectedCode.firstChild, selectedCode);
+      }
+      parent.removeChild(selectedCode);
+      state.composerCodeMode = false;
+    } else if (!range.collapsed) {
+      const code = document.createElement("code");
+      code.textContent = range.toString();
+      range.deleteContents();
+      range.insertNode(code);
+      const selectedRange = document.createRange();
+      selectedRange.selectNodeContents(code);
+      selection.removeAllRanges();
+      selection.addRange(selectedRange);
+      state.composerCodeMode = false;
+    } else if (state.composerCodeMode || selectedCode) {
+      state.composerCodeMode = false;
+      if (selectedCode) {
+        if (!selectedCode.textContent && !selectedCode.children.length) {
+          const parent = selectedCode.parentNode;
+          const offset = Array.prototype.indexOf.call(
+            parent.childNodes,
+            selectedCode
+          );
+          parent.removeChild(selectedCode);
+          range = document.createRange();
+          range.setStart(parent, Math.min(offset, parent.childNodes.length));
+        } else {
+          range = document.createRange();
+          range.setStartAfter(selectedCode);
+        }
+        range.collapse(true);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+    } else {
+      const code = document.createElement("code");
+      const cursor = document.createTextNode("");
+      code.appendChild(cursor);
+      range.insertNode(code);
+      range = document.createRange();
+      range.setStart(cursor, 0);
+      range.collapse(true);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      state.composerCodeMode = true;
+    }
+
+    const button = ed.parentElement.querySelector('[data-fmt="code"]');
+    if (button) button.classList.toggle("active", state.composerCodeMode);
   }
 
   function insertComposerEmoji(emoji) {
@@ -1506,6 +1634,7 @@
 
     state.composerText = "";
     state.composerPreview = false;
+    state.composerCodeMode = false;
     state.emojiOpen = false;
     state.posts = [newPost, ...state.posts];
     saveLocalPosts(state.posts);
@@ -1706,7 +1835,7 @@
               <button type="button" class="format-btn" data-fmt="bold" title="Bold (**text**)">B</button>
               <button type="button" class="format-btn" data-fmt="italic" title="Italic (*text*)" style="font-style:italic;">I</button>
               <button type="button" class="format-btn" data-fmt="strike" title="Strikethrough (~~text~~)" style="text-decoration:line-through;">S</button>
-              <button type="button" class="format-btn mono" data-fmt="code" title="Inline Code (\`code\`)">&lt;/&gt;</button>
+              <button type="button" class="format-btn mono ${state.composerCodeMode ? "active" : ""}" data-fmt="code" title="Inline Code (\`code\`)">&lt;/&gt;</button>
               <button type="button" class="format-btn" data-fmt="list" title="Bullet List (- item)">• List</button>
               <button type="button" class="format-btn" data-fmt="quote" title="Quote (> text)">❝</button>
               <button type="button" class="format-btn ${state.emojiOpen ? "active" : ""}" id="toggleEmojiBtn" title="Insert Emoji">${icon("smile")} Emoji</button>
@@ -1961,8 +2090,8 @@
 
     const writeTab = document.getElementById("composerModeWrite");
     const prevTab = document.getElementById("composerModePreview");
-    if (writeTab) writeTab.addEventListener("click", () => { state.composerPreview = false; renderDashboard(); });
-    if (prevTab) prevTab.addEventListener("click", () => { state.composerPreview = true; state.emojiOpen = false; renderDashboard(); });
+    if (writeTab) writeTab.addEventListener("click", () => { state.composerPreview = false; state.composerCodeMode = false; renderDashboard(); });
+    if (prevTab) prevTab.addEventListener("click", () => { state.composerPreview = true; state.composerCodeMode = false; state.emojiOpen = false; renderDashboard(); });
 
     container.querySelectorAll("[data-fmt]").forEach((btn) => {
       btn.addEventListener("click", () => {
