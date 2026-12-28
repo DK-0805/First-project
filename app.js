@@ -49,6 +49,15 @@
     dashTab: "feed",
     dashSearch: "",
     searchMode: "posts",
+    conversations: [],
+    conversationMessages: [],
+    activeConversationId: null,
+    activeConversationUser: null,
+    messageFilter: "all",
+    messageDraft: "",
+    sendingMessage: false,
+    showNewMessage: false,
+    newMessageQuery: "",
     feedMode: "forYou",
     composerText: "",
     composerPreview: false,
@@ -1046,6 +1055,8 @@
   let storiesUnsubscribe = null;
   let notificationsUnsubscribe = null;
   let followRequestsUnsubscribe = null;
+  let conversationsUnsubscribe = null;
+  let conversationMessagesUnsubscribe = null;
   let profileFollowRequestUnsubscribe = null;
   let storyExpiryTimer = null;
 
@@ -1106,6 +1117,14 @@
             }
           } else {
             stopPostSubscriptions();
+            if (conversationsUnsubscribe) {
+              conversationsUnsubscribe();
+              conversationsUnsubscribe = null;
+            }
+            if (conversationMessagesUnsubscribe) {
+              conversationMessagesUnsubscribe();
+              conversationMessagesUnsubscribe = null;
+            }
             if (notificationsUnsubscribe) {
               notificationsUnsubscribe();
               notificationsUnsubscribe = null;
@@ -1125,6 +1144,12 @@
             startUserSync._uid = null;
             state.notifications = [];
             state.followRequests = [];
+            state.conversations = [];
+            state.conversationMessages = [];
+            state.activeConversationId = null;
+            state.activeConversationUser = null;
+            state.messageDraft = "";
+            state.sendingMessage = false;
             state.followRequested = false;
             if (storiesUnsubscribe) {
               storiesUnsubscribe();
@@ -1350,6 +1375,19 @@
           (err) => console.error("[ChatLedger] Could not load follow requests:", err)
         );
       }
+      if (!conversationsUnsubscribe && bridge.subscribeConversations) {
+        conversationsUnsubscribe = bridge.subscribeConversations(
+          state.currentUser.uid,
+          (items) => {
+            state.conversations = items;
+            if (state.activeView === "dashboard") renderDashboard();
+          },
+          (err) => {
+            console.error("[ChatLedger] Could not load messages:", err);
+            showToast("Messages could not be loaded.");
+          }
+        );
+      }
     } catch (err) {
       state.postsMode = "local";
       if (state.activeView === "dashboard") renderDashboard();
@@ -1401,6 +1439,83 @@
     state.editing = null;
     watchUserDoc(uid);
     renderDashboard();
+  }
+  function selectConversation(conversationId) {
+    if (!conversationId || !window.CHATLEDGER_FIRESTORE) return;
+    if (conversationMessagesUnsubscribe) conversationMessagesUnsubscribe();
+    conversationMessagesUnsubscribe = null;
+    state.activeConversationId = conversationId;
+    const activeConversation = state.conversations.find((item) => item.id === conversationId);
+    if (activeConversation) {
+      const otherUid = (activeConversation.participants || []).find((participant) => participant !== state.currentUser.uid);
+      const person = state.people.find((item) => item.uid === otherUid) || state.users[otherUid] || {};
+      state.activeConversationUser = {
+        uid: otherUid,
+        displayName: activeConversation.participantNames?.[otherUid] || person.displayName || "Member",
+        photoURL: activeConversation.participantPhotos?.[otherUid] || person.photoURL || ""
+      };
+    }
+    state.conversationMessages = [];
+    state.messageDraft = "";
+    conversationMessagesUnsubscribe = window.CHATLEDGER_FIRESTORE.subscribeMessages(
+      conversationId,
+      (messages) => {
+        state.conversationMessages = messages;
+        const latest = messages[messages.length - 1];
+        if (latest && latest.senderUid !== state.currentUser.uid) {
+          window.CHATLEDGER_FIRESTORE.markConversationRead(conversationId, state.currentUser.uid)
+            .catch((err) => console.error("[ChatLedger] Could not update read state:", err));
+        }
+        if (state.activeView === "dashboard") renderDashboard();
+      },
+      (err) => {
+        console.error("[ChatLedger] Could not load this conversation:", err);
+        showToast("This conversation could not be loaded.");
+      }
+    );
+    state.dashTab = "messages";
+    state.profileUid = null;
+    renderDashboard();
+  }
+  async function openDirectConversation(uid) {
+    const user = state.currentUser;
+    const bridge = window.CHATLEDGER_FIRESTORE;
+    if (!user || !bridge || !bridge.createOrGetConversation) {
+      showToast("Sign in to start a conversation.");
+      return;
+    }
+    const target = state.people.find((person) => person.uid === uid) ||
+      state.users[uid] && { uid, ...state.users[uid] };
+    if (!target || uid === user.uid) {
+      showToast("This profile is no longer available.");
+      return;
+    }
+    try {
+      const currentProfile = state.users[user.uid] || {};
+      const conversationId = await bridge.createOrGetConversation(
+        {
+          uid: user.uid,
+          displayName: currentProfile.displayName || user.displayName || "Member",
+          photoURL: currentProfile.photoURL || user.photoURL || ""
+        },
+        {
+          uid,
+          displayName: target.displayName || "Member",
+          photoURL: target.photoURL || ""
+        }
+      );
+      state.activeConversationUser = {
+        uid,
+        displayName: target.displayName || "Member",
+        photoURL: target.photoURL || ""
+      };
+      state.showNewMessage = false;
+      state.newMessageQuery = "";
+      selectConversation(conversationId);
+    } catch (err) {
+      console.error("[ChatLedger] Could not start conversation:", err);
+      showToast("Could not start this conversation: " + ((err && (err.code || err.message)) || "error"));
+    }
   }
   async function toggleFollow(uid, isFollowing) {
     const me = state.currentUser.uid;
@@ -2143,6 +2258,10 @@
     const container = document.getElementById("dashboardView");
     if (!container) return;
     const wasTyping = document.activeElement && document.activeElement.id === "postComposerInput";
+    const wasMessageTyping = document.activeElement && document.activeElement.id === "messageComposerInput";
+    const wasNewMessageSearch = document.activeElement && document.activeElement.id === "newMessageSearch";
+    const messageCaret = wasMessageTyping ? document.activeElement.selectionStart : null;
+    const newMessageCaret = wasNewMessageSearch ? document.activeElement.selectionStart : null;
     const user = state.currentUser;
 
     if (!user) {
@@ -2282,6 +2401,7 @@
       archive: { title: "Archive", desc: "Threads hidden from your profile." },
       activity: { title: "Activity", desc: "Requests, mentions, people, and reposts." },
       settings: { title: "Settings", desc: "Manage your account and preferences." },
+      messages: { title: "Messages", desc: "Private conversations with people in your community." },
       profile: { title: isOwnProfile ? "My Profile" : profName, desc: isOwnProfile ? "Your details and everything you have posted." : "Posts shared by this member." }
     };
     const meta = state.dashTab === "communities" ? { title: "Communities", desc: "Create or join a community." }
@@ -2390,6 +2510,113 @@
         <h3>Notifications</h3>
         ${[["follow", "New followers"], ["followRequest", "Follow requests"], ["like", "Likes"], ["reply", "Replies"], ["mention", "Mentions"], ["repost", "Reposts"]].map(([key, title]) => `<label><span><strong>${title}</strong></span><input type="checkbox" data-notification-pref="${key}" ${(pu.notificationPreferences || {})[key] === false ? "" : "checked"}></label>`).join("")}
       </section>` : "";
+    const messageConversations = state.conversations.filter((conversation) => {
+      const unread = Number(conversation.unreadCounts?.[user.uid] || 0) > 0;
+      if (state.messageFilter === "unread") return unread;
+      if (state.messageFilter === "read") return !unread;
+      if (state.messageFilter === "unanswered") {
+       return Number(conversation.lastMessageAtMs || 0) > 0 &&
+         conversation.lastSenderUid !== user.uid;
+      }
+      return true;
+    });
+    const activeConversation = state.conversations.find(
+      (conversation) => conversation.id === state.activeConversationId
+    );
+    if (activeConversation) {
+      const otherUid = (activeConversation.participants || []).find((participant) => participant !== user.uid);
+      const person = state.people.find((item) => item.uid === otherUid) || state.users[otherUid] || {};
+      state.activeConversationUser = {
+       uid: otherUid,
+       displayName: activeConversation.participantNames?.[otherUid] || person.displayName || "Member",
+       photoURL: activeConversation.participantPhotos?.[otherUid] || person.photoURL || ""
+      };
+    }
+    const activePerson = state.activeConversationUser;
+    const messageSearchQuery = state.newMessageQuery.trim().toLowerCase();
+    const newMessagePeople = state.people.filter((person) =>
+      person.uid !== user.uid &&
+      `${person.displayName || ""} ${person.username || ""}`.toLowerCase().includes(messageSearchQuery)
+    );
+    const messageHtml = state.dashTab === "messages" ? `
+      <section class="messages-workspace" aria-label="Direct messages">
+       <aside class="messages-inbox">
+         <div class="messages-inbox-heading">
+           <h3>Inbox</h3>
+           <button type="button" class="btn btn-secondary btn-sm" data-new-message>${icon("edit")} New message</button>
+         </div>
+         <div class="message-filters" role="group" aria-label="Conversation filter">
+           ${[
+             ["all", "All"],
+             ["unread", "Unread"],
+             ["read", "Read"],
+             ["unanswered", "Unanswered"]
+           ].map(([filter, label]) => `<button type="button" class="${state.messageFilter === filter ? "active" : ""}" data-message-filter="${filter}">${label}</button>`).join("")}
+         </div>
+         <div class="message-inbox-list">
+           ${messageConversations.length ? messageConversations.map((conversation) => {
+             const otherUid = (conversation.participants || []).find((participant) => participant !== user.uid) || "";
+             const person = state.people.find((item) => item.uid === otherUid) || state.users[otherUid] || {};
+             const name = conversation.participantNames?.[otherUid] || person.displayName || "Member";
+             const photo = conversation.participantPhotos?.[otherUid] || person.photoURL || "";
+             const unread = Number(conversation.unreadCounts?.[user.uid] || 0);
+             const preview = conversation.lastMessageText
+               ? `${conversation.lastSenderUid === user.uid ? "You: " : ""}${conversation.lastMessageText}`
+               : "Start a conversation";
+             return `<button type="button" class="message-inbox-row ${state.activeConversationId === conversation.id ? "active" : ""} ${unread ? "unread" : ""}" data-open-conversation="${escapeHtml(conversation.id)}">
+               <span class="user-avatar">${renderAvatar(name, photo)}</span>
+               <span class="message-inbox-copy">
+                 <strong>${escapeHtml(name)}</strong>
+                 <small>${escapeHtml(preview)}</small>
+               </span>
+               <span class="message-inbox-meta">
+                 <small>${conversation.lastMessageAtMs ? formatRelativeTime(conversation.lastMessageAtMs) : ""}</small>
+                 ${unread ? `<b class="message-unread-count">${unread}</b>` : ""}
+               </span>
+             </button>`;
+           }).join("") : `<div class="message-inbox-empty">${state.messageFilter === "all" ? "No conversations yet. Start a private chat." : "No conversations match this filter."}</div>`}
+         </div>
+       </aside>
+       <section class="message-thread-pane">
+         ${activePerson ? `
+           <header class="message-thread-header">
+             <button type="button" class="user-avatar clickable" data-open-profile="${escapeHtml(activePerson.uid)}">${renderAvatar(activePerson.displayName, activePerson.photoURL)}</button>
+             <div><strong>${escapeHtml(activePerson.displayName || "Member")}</strong><small>Private conversation</small></div>
+           </header>
+           <div class="message-thread-list" id="messageThreadList">
+             ${state.conversationMessages.length ? state.conversationMessages.map((message) => {
+               const mine = message.senderUid === user.uid;
+               const recipientUid = (activeConversation?.participants || []).find((participant) => participant !== user.uid);
+               const readAt = Number(activeConversation?.lastReadAtMs?.[recipientUid] || 0);
+               const isRead = mine && readAt >= Number(message.createdAtMs || 0);
+               return `<div class="message-bubble-row ${mine ? "mine" : ""}">
+                 <div class="message-bubble">${formatPostHtml(message.text || "")}
+                   <small>${formatRelativeTime(message.createdAtMs)}${mine ? ` · ${isRead ? "Read" : "Sent"}` : ""}</small>
+                 </div>
+               </div>`;
+             }).join("") : `<div class="message-thread-empty">Say hello to start the conversation.</div>`}
+           </div>
+           <form class="message-composer" id="messageComposerForm">
+             <textarea id="messageComposerInput" maxlength="2000" rows="1" placeholder="Write a message..." required>${escapeHtml(state.messageDraft)}</textarea>
+             <button type="submit" class="btn btn-primary btn-sm" aria-label="Send message" ${state.sendingMessage ? "disabled" : ""}>${icon("share")} Send</button>
+           </form>
+         ` : `<div class="message-thread-placeholder"><span>${icon("chat")}</span><h3>Your conversations</h3><p>Select a chat or start a new one. Messages are private between the two participants.</p><button type="button" class="btn btn-primary btn-sm" data-new-message>New message</button></div>`}
+       </section>
+      </section>
+      ${state.showNewMessage ? `
+       <div class="ovl" id="newMessageOverlay" role="dialog" aria-modal="true" aria-label="New message">
+         <section class="ovl-card new-message-card">
+           <div class="new-message-heading"><h3>New message</h3><button type="button" class="btn btn-ghost btn-sm" data-close-new-message>Close</button></div>
+           <input id="newMessageSearch" class="field-input" type="search" value="${escapeHtml(state.newMessageQuery)}" placeholder="Search people by name or username">
+           <div class="new-message-people">
+             ${newMessagePeople.length ? newMessagePeople.map((person) => `<button type="button" class="people-result" data-start-message="${escapeHtml(person.uid)}">
+               <span class="user-avatar">${renderAvatar(person.displayName || "Member", person.photoURL || "")}</span>
+               <span><strong>${escapeHtml(person.displayName || "Member")}</strong>${person.username ? `<small>@${escapeHtml(person.username)}</small>` : ""}</span>
+             </button>`).join("") : `<div class="message-inbox-empty">No people found.</div>`}
+           </div>
+         </section>
+       </div>` : ""}
+    ` : "";
 
     const storiesByAuthor = new Map();
     for (const story of [...state.stories].sort((a, b) => a.createdAtMs - b.createdAtMs)) {
@@ -2608,7 +2835,10 @@
             <button type="button" class="dash-nav-btn ${state.dashTab === "feed" ? "active" : ""}" data-dash-tab="feed" title="Home" aria-label="Home">
               <span class="dash-nav-left">${icon("home")}</span>
             </button>
-            <button type="button" class="dash-nav-btn ${state.dashTab === "communities" || state.community ? "active" : ""}" data-dash-tab="communities" title="Communities" aria-label="Communities"><span class="dash-nav-left">${icon("users")}</span></button>
+            <button type="button" class="dash-nav-btn ${state.dashTab === "messages" ? "active" : ""}" data-dash-tab="messages" title="Messages" aria-label="Messages">
+              <span class="dash-nav-left">${icon("chat")}</span>
+              ${state.conversations.some((conversation) => Number(conversation.unreadCounts?.[user.uid] || 0) > 0) ? '<span class="dash-nav-dot" aria-label="Unread messages"></span>' : ""}
+            </button>
             <button type="button" class="dash-nav-btn" data-compose-nav title="Post" aria-label="Post"><span class="dash-nav-left">${icon("plus")}</span></button>
             <button type="button" class="dash-nav-btn ${state.dashTab === "activity" ? "active" : ""}" data-dash-tab="activity" title="Activity" aria-label="Activity">
               <span class="dash-nav-left">${icon("heart")}</span>
@@ -2631,7 +2861,7 @@
               ${state.community ? `<button type="button" class="btn btn-secondary btn-sm" data-members="${escapeHtml(state.community.id)}">${icon("users")} ${((state.communities || []).find((x) => x.id === state.community.id) || state.community).members.length} members</button>` : ""}
             </div>
 
-            ${state.dashTab !== "profile" && state.dashTab !== "communities" && state.dashTab !== "activity" && state.dashTab !== "settings" ? `
+            ${state.dashTab !== "profile" && state.dashTab !== "communities" && state.dashTab !== "activity" && state.dashTab !== "settings" && state.dashTab !== "messages" ? `
               <div class="dash-search-bar">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="color:var(--ink-muted);"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
                 <input id="dashSearchInput" class="dash-search-input" type="text" value="${escapeHtml(state.dashSearch)}" placeholder="${state.searchMode === "people" ? "Search people by name or username..." : "Search posts, tags, or authors..."}" />
@@ -2663,8 +2893,8 @@
                 ${profWebsite || profLocation ? `<div style="font-size:12px;color:var(--ink-muted);">${profLocation ? `${escapeHtml(profLocation)} ` : ""}${profWebsite ? `<a href="${escapeHtml(profWebsite)}" target="_blank" rel="noopener noreferrer">${escapeHtml(profWebsite)}</a>` : ""}</div>` : ""}
                 <div class="prof-stats"><div><b>${profilePosts.length}</b><span>Posts</span></div><button type="button" class="profile-stat-button" data-profile-users="followers"><b>${followers.length}</b><span>Followers</span></button><button type="button" class="profile-stat-button" data-profile-users="following"><b>${following.length}</b><span>Following</span></button><div><b>${profileReplies.reduce((sum, post) => sum + post.comments.filter((comment) => comment.authorUid === profileUid).length, 0)}</b><span>Replies</span></div>${isOwnProfile ? `<div><b>${totalLikesReceived}</b><span>Likes received</span></div>` : ""}</div>
               </div>
-              ${isOwnProfile ? `<button type="button" class="btn btn-secondary btn-sm" id="editProfileBtn">Edit profile</button><button type="button" class="btn btn-secondary btn-sm" data-dash-tab="saved">${icon("bookmark")} Saved</button><button type="button" class="btn btn-secondary btn-sm" data-dash-tab="settings" title="Settings" aria-label="Settings">${icon("settings")}</button>` : `<button type="button" class="btn ${iFollow ? "btn-secondary" : "btn-primary"} btn-sm" data-follow="${escapeHtml(profileUid)}">${iFollow ? "Unfollow" : state.followRequested ? "Requested" : "Follow"}</button>`}
-            </div><div class="profile-tabs">${["posts", "replies", "media", "reposts"].map((tab) => `<button type="button" class="profile-tab ${state.profileTab === tab ? "active" : ""}" data-profile-tab="${tab}">${tab.charAt(0).toUpperCase() + tab.slice(1)}</button>`).join("")}</div>` : ""}${activityHtml || settingsHtml || feedBodyHtml}</div>
+              ${isOwnProfile ? `<button type="button" class="btn btn-secondary btn-sm" id="editProfileBtn">Edit profile</button><button type="button" class="btn btn-secondary btn-sm" data-dash-tab="saved">${icon("bookmark")} Saved</button><button type="button" class="btn btn-secondary btn-sm" data-dash-tab="settings" title="Settings" aria-label="Settings">${icon("settings")}</button>` : `<button type="button" class="btn ${iFollow ? "btn-secondary" : "btn-primary"} btn-sm" data-follow="${escapeHtml(profileUid)}">${iFollow ? "Unfollow" : state.followRequested ? "Requested" : "Follow"}</button><button type="button" class="btn btn-secondary btn-sm" data-message-user="${escapeHtml(profileUid)}">${icon("chat")} Message</button>`}
+            </div><div class="profile-tabs">${["posts", "replies", "media", "reposts"].map((tab) => `<button type="button" class="profile-tab ${state.profileTab === tab ? "active" : ""}" data-profile-tab="${tab}">${tab.charAt(0).toUpperCase() + tab.slice(1)}</button>`).join("")}</div>` : ""}${messageHtml || activityHtml || settingsHtml || feedBodyHtml}</div>
           </div>
 
           <!-- Right Community Insights Rail -->
@@ -2704,6 +2934,74 @@
     container.querySelectorAll("[data-fmt]").forEach((btn) => btn.addEventListener("mousedown", (e) => e.preventDefault()));
 
     container.querySelectorAll("[data-open-profile]").forEach((el) => el.addEventListener("click", () => openProfile(el.dataset.openProfile)));
+    container.querySelectorAll("[data-message-user]").forEach((el) => el.addEventListener("click", () => openDirectConversation(el.dataset.messageUser)));
+    container.querySelectorAll("[data-open-conversation]").forEach((el) => el.addEventListener("click", () => selectConversation(el.dataset.openConversation)));
+    container.querySelectorAll("[data-message-filter]").forEach((el) => el.addEventListener("click", () => {
+      state.messageFilter = el.dataset.messageFilter;
+      renderDashboard();
+    }));
+    container.querySelectorAll("[data-new-message]").forEach((el) => el.addEventListener("click", () => {
+      state.showNewMessage = true;
+      state.newMessageQuery = "";
+      renderDashboard();
+      document.getElementById("newMessageSearch")?.focus();
+    }));
+    container.querySelectorAll("[data-close-new-message]").forEach((el) => el.addEventListener("click", () => {
+      state.showNewMessage = false;
+      renderDashboard();
+    }));
+    const newMessageOverlay = document.getElementById("newMessageOverlay");
+    if (newMessageOverlay) newMessageOverlay.addEventListener("click", (event) => {
+      if (event.target === newMessageOverlay) {
+        state.showNewMessage = false;
+        renderDashboard();
+      }
+    });
+    const newMessageSearch = document.getElementById("newMessageSearch");
+    if (newMessageSearch) newMessageSearch.addEventListener("input", (event) => {
+      state.newMessageQuery = event.target.value;
+      const caret = event.target.selectionStart;
+      renderDashboard();
+      const next = document.getElementById("newMessageSearch");
+      if (next) {
+        next.focus();
+        next.setSelectionRange(caret, caret);
+      }
+    });
+    container.querySelectorAll("[data-start-message]").forEach((el) => el.addEventListener("click", () => openDirectConversation(el.dataset.startMessage)));
+    const messageInput = document.getElementById("messageComposerInput");
+    if (messageInput) messageInput.addEventListener("input", () => {
+      state.messageDraft = messageInput.value;
+    });
+    const messageForm = document.getElementById("messageComposerForm");
+    if (messageForm) messageForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const text = state.messageDraft.trim();
+      const conversationId = state.activeConversationId;
+      if (!text || !conversationId || state.sendingMessage) return;
+      state.sendingMessage = true;
+      const sendButton = messageForm.querySelector('button[type="submit"]');
+      if (sendButton) sendButton.disabled = true;
+      try {
+        await window.CHATLEDGER_FIRESTORE.sendDirectMessage(
+          conversationId,
+          {
+            uid: user.uid,
+            displayName: user.displayName || "Member",
+            photoURL: user.photoURL || ""
+          },
+          text
+        );
+        if (state.activeConversationId === conversationId &&
+            state.messageDraft.trim() === text) state.messageDraft = "";
+      } catch (err) {
+        console.error("[ChatLedger] Could not send message:", err);
+        showToast("Could not send message: " + ((err && (err.code || err.message)) || "error"));
+      } finally {
+        state.sendingMessage = false;
+        if (state.activeView === "dashboard") renderDashboard();
+      }
+    });
     container.querySelectorAll("[data-members]").forEach((el) => el.addEventListener("click", () => openMembers(el.dataset.members)));
     container.querySelectorAll("[data-follow]").forEach((el) => el.addEventListener("click", () => toggleFollow(el.dataset.follow, iFollow || state.followRequested)));
     container.querySelectorAll("[data-profile-users]").forEach((el) => el.addEventListener("click", () => openProfileUsers(el.dataset.profileUsers)));
@@ -2933,6 +3231,17 @@
       });
     }
 
+    const messageComposerInput = document.getElementById("messageComposerInput");
+    if (messageComposerInput && wasMessageTyping) {
+      messageComposerInput.focus();
+      const caret = Math.min(messageCaret || 0, messageComposerInput.value.length);
+      messageComposerInput.setSelectionRange(caret, caret);
+    }
+    if (newMessageSearch && wasNewMessageSearch) {
+      newMessageSearch.focus();
+      const caret = Math.min(newMessageCaret || 0, newMessageSearch.value.length);
+      newMessageSearch.setSelectionRange(caret, caret);
+    }
     const composerIn = document.getElementById("postComposerInput");
     if (composerIn && wasTyping) { composerIn.focus(); const sel = window.getSelection(); sel.selectAllChildren(composerIn); sel.collapseToEnd(); }
     if (composerIn) {
@@ -3240,15 +3549,26 @@
         </div>
       </div>
 
-      <div style="display:flex; gap:10px; flex-wrap:wrap;">
-        <button type="button" class="btn btn-primary" style="flex:1;" id="modalGoDashboardBtn">Open Dashboard →</button>
-        <button type="button" class="btn btn-signout" id="modalSignOutBtn" style="flex:1;">Sign out of Google</button>
+      <div class="account-menu-actions">
+        <button type="button" class="btn btn-secondary btn-sm" id="modalMyProfileBtn">${icon("user")} My profile</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="modalActivityBtn">${icon("heart")} Activity</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="modalSettingsBtn">${icon("settings")} Settings</button>
+        <button type="button" class="btn btn-signout btn-sm" id="modalSignOutBtn">Sign out</button>
       </div>
     `;
     renderAvatarContent(document.getElementById("modalProfileAvatar"), user);
-    document.getElementById("modalGoDashboardBtn").addEventListener("click", () => {
+    document.getElementById("modalMyProfileBtn").addEventListener("click", () => {
       closeAllModals();
-      navigateToDashboard("feed");
+      state.profileUid = null;
+      navigateToDashboard("profile");
+    });
+    document.getElementById("modalActivityBtn").addEventListener("click", () => {
+      closeAllModals();
+      navigateToDashboard("activity");
+    });
+    document.getElementById("modalSettingsBtn").addEventListener("click", () => {
+      closeAllModals();
+      navigateToDashboard("settings");
     });
     document.getElementById("modalSignOutBtn").addEventListener("click", handleSignOut);
     openModal("accountModal");
