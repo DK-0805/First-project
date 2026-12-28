@@ -1954,10 +1954,10 @@
             <button type="button" class="btn btn-ghost btn-sm" id="closeProfileEdit">Close</button>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-            <label class="btn btn-secondary btn-sm">Profile photo<input id="profilePhotoInput" type="file" accept="image/*" hidden></label>
-            <label class="btn btn-secondary btn-sm">Cover photo<input id="profileCoverInput" type="file" accept="image/*" hidden></label>
+            <label class="btn btn-secondary btn-sm" aria-disabled="true">Profile photo (unavailable)<input id="profilePhotoInput" type="file" accept="image/*" hidden disabled></label>
+            <label class="btn btn-secondary btn-sm" aria-disabled="true">Cover photo (unavailable)<input id="profileCoverInput" type="file" accept="image/*" hidden disabled></label>
           </div>
-          <div id="profilePhotoName" style="font-size:12px;color:var(--ink-muted);margin-bottom:8px;"></div>
+          <div id="profilePhotoName" style="font-size:12px;color:var(--ink-muted);margin-bottom:8px;">Photo uploads need Firebase Storage project setup. Other profile fields can still be changed.</div>
           <label class="field-label" for="profileNameInput">Display name</label>
           <input class="field-input" id="profileNameInput" maxlength="60" required value="${escapeHtml(pu.displayName || user.displayName || "")}">
           <label class="field-label" for="profileUsernameInput" style="display:block;margin-top:8px;">Username</label>
@@ -2003,10 +2003,10 @@
             ? `<div class="composer-preview-box post-body">${state.composerText.trim() ? formatPostHtml(state.composerText) : '<span style="color:var(--ink-muted);">Nothing to preview yet...</span>'}${state.composerMedia.length ? `<div style="display:flex;gap:8px;overflow-x:auto;margin-top:12px;">${state.composerMedia.map((item) => item.file.type.startsWith("video/") ? `<video src="${escapeHtml(item.previewUrl)}" controls style="max-width:180px;max-height:150px;border-radius:10px;"></video>` : `<img src="${escapeHtml(item.previewUrl)}" alt="Attachment preview" style="max-width:180px;max-height:150px;object-fit:cover;border-radius:10px;">`).join("")}</div>` : ""}${state.composerPoll ? `<div style="border:1px solid var(--border-light);border-radius:12px;padding:12px;margin-top:12px;"><strong>${escapeHtml(state.composerPollQuestion || "Poll question")}</strong>${state.composerPollOptions.filter(Boolean).map((option) => `<div style="padding:8px;border:1px solid var(--border-light);border-radius:8px;margin-top:6px;">${escapeHtml(option || "Option")}</div>`).join("")}</div>` : ""}</div>`
             : `<div id="postComposerInput" class="composer-textarea post-body" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="Start a thread...">${state.composerText ? formatPostHtml(state.composerText) : ""}</div>`
           }
-          <input type="file" id="composerMediaInput" accept="image/*,video/*" multiple hidden>
-          <input type="file" id="composerCameraInput" accept="image/*" capture="environment" hidden>
-          <input type="file" id="composerGifInput" accept=".gif,image/gif" hidden>
-          <input type="file" id="composerStickerInput" accept="image/*" hidden>
+          <input type="file" id="composerMediaInput" accept="image/*,video/*" multiple hidden disabled>
+          <input type="file" id="composerCameraInput" accept="image/*" capture="environment" hidden disabled>
+          <input type="file" id="composerGifInput" accept=".gif,image/gif" hidden disabled>
+          <input type="file" id="composerStickerInput" accept="image/*" hidden disabled>
           ${!state.composerPreview && state.composerMedia.length ? `<div style="display:flex;gap:8px;overflow-x:auto;margin-top:8px;">${state.composerMedia.map((item, index) => `<div style="position:relative;">${item.file.type.startsWith("video/") ? `<video src="${escapeHtml(item.previewUrl)}" muted style="width:82px;height:72px;object-fit:cover;border-radius:9px;"></video>` : `<img src="${escapeHtml(item.previewUrl)}" alt="Attachment" style="width:82px;height:72px;object-fit:cover;border-radius:9px;">`}<button type="button" class="btn btn-ghost btn-sm" data-remove-media="${index}" aria-label="Remove attachment" style="position:absolute;right:2px;top:2px;padding:2px 6px;background:var(--bg-elevated);">×</button></div>`).join("")}</div>` : ""}
           ${state.composerPoll ? `<div style="border:1px solid var(--border-light);border-radius:12px;padding:12px;margin-top:10px;">
             <input id="composerPollQuestion" class="field-input" maxlength="180" placeholder="Ask a poll question" value="${escapeHtml(state.composerPollQuestion)}">
@@ -2023,10 +2023,10 @@
               <button type="button" class="format-btn" data-fmt="list" title="Bullet List (- item)">• List</button>
               <button type="button" class="format-btn" data-fmt="quote" title="Quote (> text)">❝</button>
               <button type="button" class="format-btn ${state.emojiOpen ? "active" : ""}" id="toggleEmojiBtn" title="Insert Emoji">${icon("smile")} Emoji</button>
-              <button type="button" class="format-btn" id="attachMediaBtn" title="Add photos or videos">${icon("image")} Media</button>
-              <button type="button" class="format-btn" id="takePhotoBtn" title="Take a photo">${icon("camera")} Camera</button>
-              <button type="button" class="format-btn" id="attachGifBtn" title="Add a GIF">GIF</button>
-              <button type="button" class="format-btn" id="attachStickerBtn" title="Add a sticker">Sticker</button>
+              <button type="button" class="format-btn" id="attachMediaBtn" title="Firebase Storage setup is required" disabled>${icon("image")} Media</button>
+              <button type="button" class="format-btn" id="takePhotoBtn" title="Firebase Storage setup is required" disabled>${icon("camera")} Camera</button>
+              <button type="button" class="format-btn" id="attachGifBtn" title="Firebase Storage setup is required" disabled>GIF</button>
+              <button type="button" class="format-btn" id="attachStickerBtn" title="Firebase Storage setup is required" disabled>Sticker</button>
               <button type="button" class="format-btn ${state.composerPoll ? "active" : ""}" id="togglePollBtn" title="Add a poll">Poll</button>
             </div>
 
@@ -2034,6 +2034,7 @@
               <span id="composerCharCount" class="mono" style="font-size:11.5px; color:var(--ink-muted);">${state.composerText.length} / 600</span>
               <button type="button" class="btn btn-primary btn-sm" id="publishPostBtn">Post Thread</button>
             </div>
+            <div style="font-size:12px;color:var(--ink-muted);margin-top:7px;">Photo and video posts are paused because Firebase Storage requires project setup. Text posts and polls still work.</div>
 
             <div class="emoji-popover ${state.emojiOpen ? "open" : ""}" id="emojiPopover">
               <div class="emoji-cat-tabs">
