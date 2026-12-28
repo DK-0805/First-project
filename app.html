@@ -821,7 +821,7 @@
     import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
     import {
       getFirestore, collection, doc, setDoc, updateDoc, deleteDoc,
-      getDocsFromServer, getDoc, getDocs, writeBatch, runTransaction, onSnapshot, query, orderBy, limit, where, arrayUnion, arrayRemove
+      getDocsFromServer, getDoc, getDocs, writeBatch, runTransaction, onSnapshot, query, orderBy, limit, where, arrayUnion, arrayRemove, startAfter
     } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
     import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-storage.js";
 
@@ -856,6 +856,8 @@
     }
 
     let scope = null; // community id, or null for the public feed
+    const postCursors = new Map();
+    const postCursorKey = (communityId) => communityId ? `community:${communityId}` : "public";
     const path = (communityId = scope) => (communityId
       ? ["communities", communityId, "posts"]
       : ["posts"]);
@@ -893,6 +895,7 @@
 
     window.CHATLEDGER_FIRESTORE = {
       setScope(id) { scope = id; },
+      resetPostPagination() { postCursors.clear(); },
       saveUser(u) { return setDoc(doc(activeDb, "users", u.uid), { displayName: u.displayName, photoURL: u.photoURL }, { merge: true }); },
       saveProfile(uid, profile) { return setDoc(doc(activeDb, "users", uid), profile, { merge: true }); },
       async isUsernameAvailable(username, uid) {
@@ -1190,26 +1193,86 @@
         }
         return resolveDb(appCompat);
       },
-      subscribePosts(onUpdate, onError, communityId = scope) {
+      subscribePosts(onUpdate, onError, communityId = scope, pageSize = null) {
         if (!activeDb) return () => {};
-        const q = query(collection(activeDb, ...path(communityId)), orderBy("createdAtMs", "desc"));
+        const constraints = [orderBy("createdAtMs", "desc")];
+        if (Number.isInteger(pageSize) && pageSize > 0) {
+          constraints.push(limit(pageSize + 1));
+        }
+        const q = query(collection(activeDb, ...path(communityId)), ...constraints);
         return onSnapshot(
           q,
           (snap) => {
-            const docs = snap.docs.map((d) => Object.assign(
+            if (Number.isInteger(pageSize) && pageSize > 0 &&
+                snap.docs.length && !postCursors.has(postCursorKey(communityId))) {
+              postCursors.set(
+                postCursorKey(communityId),
+                snap.docs[Math.min(pageSize, snap.docs.length) - 1]
+              );
+            }
+            const pageDocs = Number.isInteger(pageSize) && pageSize > 0
+              ? snap.docs.slice(0, pageSize)
+              : snap.docs;
+            const docs = pageDocs.map((d) => Object.assign(
               { id: d.id },
               d.data(),
               communityId ? { communityId } : {}
             ));
-            onUpdate(docs, snap.empty, snap.metadata && snap.metadata.fromCache);
+            onUpdate(
+              docs,
+              snap.empty,
+              snap.metadata && snap.metadata.fromCache,
+              Number.isInteger(pageSize) && pageSize > 0 && snap.docs.length > pageSize
+            );
           },
           onError
         );
       },
+      async loadMorePosts(communityIds, pageSize) {
+        if (!activeDb) throw new Error("firestore-not-connected");
+        const pages = await Promise.all(communityIds.map(async (communityId) => {
+          const cursor = postCursors.get(postCursorKey(communityId));
+          if (!cursor) {
+            return {
+              key: postCursorKey(communityId),
+              communityId,
+              docs: [],
+              hasMore: false
+            };
+          }
+          const q = query(
+            collection(activeDb, ...path(communityId)),
+            orderBy("createdAtMs", "desc"),
+            startAfter(cursor),
+            limit(pageSize + 1)
+          );
+          const snapshot = await getDocs(q);
+          const consumed = snapshot.docs.slice(0, pageSize);
+          if (consumed.length) {
+            postCursors.set(postCursorKey(communityId), consumed[consumed.length - 1]);
+          }
+          return {
+            key: postCursorKey(communityId),
+            communityId,
+            docs: consumed.map((d) => Object.assign(
+              { id: d.id },
+              d.data(),
+              communityId ? { communityId } : {}
+            )),
+            hasMore: snapshot.docs.length > pageSize
+          };
+        }));
+        return pages;
+      },
       async setPost(post) {
         if (!activeDb) throw new Error("firestore-not-connected");
         const { communityId, ...data } = post;
-        await setDoc(ref(post.id, communityId), data);
+        const postRef = ref(post.id, communityId);
+        await runTransaction(activeDb, async (tx) => {
+          const existing = await tx.get(postRef);
+          if (existing.exists()) throw new Error("post-id-already-exists");
+          tx.set(postRef, data);
+        });
         await notifyMentions(post.content || "", post.id);
       },
       async toggleReaction(postId, field, uid, shouldAdd, communityId) {

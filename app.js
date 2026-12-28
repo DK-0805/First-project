@@ -49,6 +49,8 @@
     dashTab: "feed",
     dashSearch: "",
     searchMode: "posts",
+    feedHasMore: false,
+    feedLoadingMore: false,
     conversations: [],
     conversationMessages: [],
     activeConversationId: null,
@@ -1052,6 +1054,11 @@
   let firestoreDb = null;
   const postsUnsubscribe = new Map();
   const postCollections = new Map();
+  const postOlderCollections = new Map();
+  const postCollectionHasMore = new Map();
+  const postCollectionHasLoadedMore = new Map();
+  let activePostPageSize;
+  const FEED_PAGE_SIZE = 20;
   let storiesUnsubscribe = null;
   let notificationsUnsubscribe = null;
   let followRequestsUnsubscribe = null;
@@ -1069,7 +1076,10 @@
 
   const DEFAULT_COMMUNITY_POSTS = [];
   // Old sample posts may still be stored in Firestore or the browser.
-  const isSample = (p) => String(p.authorUid || "").startsWith("seed-");
+  const isSample = (p) =>
+    p.isExample === true ||
+    String(p.authorUid || "").startsWith("seed-") ||
+    String(p.id || "").startsWith("seed-");
 
   function getActiveFirebaseConfig() {
     const base = Object.assign(
@@ -1245,12 +1255,40 @@
     for (const unsubscribe of postsUnsubscribe.values()) unsubscribe();
     postsUnsubscribe.clear();
     postCollections.clear();
+    postOlderCollections.clear();
+    postCollectionHasMore.clear();
+    postCollectionHasLoadedMore.clear();
+    activePostPageSize = undefined;
+    window.CHATLEDGER_FIRESTORE?.resetPostPagination?.();
+    state.feedHasMore = false;
     state.posts = [];
   }
 
-  function syncPostSubscriptions() {
+  function mergePostCollections(...collections) {
+    const uniquePosts = new Map();
+    for (const collection of collections) {
+      for (const posts of collection.values()) {
+        for (const post of posts) {
+          const key = `${post.communityId || "posts"}/${post.id}`;
+          uniquePosts.set(key, post);
+        }
+      }
+    }
+    return [...uniquePosts.values()].sort((a, b) =>
+      (b.createdAtMs || 0) - (a.createdAtMs || 0) ||
+      String(b.id).localeCompare(String(a.id))
+    );
+  }
+
+  function syncPostSubscriptions(pageSize = state.dashTab === "feed" && !state.community
+    ? FEED_PAGE_SIZE
+    : null) {
     const bridge = window.CHATLEDGER_FIRESTORE;
     if (!firestoreDb || !bridge || !bridge.subscribePosts) return;
+    if (activePostPageSize !== pageSize) {
+      stopPostSubscriptions();
+      activePostPageSize = pageSize;
+    }
     const communityIds = state.community
       ? [state.community.id]
       : [
@@ -1268,27 +1306,32 @@
         unsubscribe();
         postsUnsubscribe.delete(key);
         postCollections.delete(key);
+        postOlderCollections.delete(key);
+        postCollectionHasMore.delete(key);
+        postCollectionHasLoadedMore.delete(key);
         removedPosts = true;
       }
     }
     if (removedPosts) {
-      state.posts = [...postCollections.values()]
-        .flat()
-        .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+      state.posts = mergePostCollections(postOlderCollections, postCollections);
+      state.feedHasMore = [...postCollectionHasMore.values()].some(Boolean);
       saveLocalPosts(state.posts);
       if (state.activeView === "dashboard") renderDashboard();
     }
     for (const [key, communityId] of desired) {
       if (postsUnsubscribe.has(key)) continue;
       const unsubscribe = bridge.subscribePosts(
-        (docs, isEmpty, fromCache) => {
+        (docs, isEmpty, fromCache, hasMore) => {
           if (fromCache && isEmpty) return;
           state.postsMode = "firestore";
           state.firestoreError = "";
-          postCollections.set(key, docs.filter((post) => !isSample(post)));
-          state.posts = [...postCollections.values()]
-            .flat()
-            .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+          const eligiblePosts = docs.filter((post) => !isSample(post));
+          if (!postCollectionHasLoadedMore.get(key)) {
+            postCollectionHasMore.set(key, pageSize !== null && hasMore);
+          }
+          postCollections.set(key, eligiblePosts);
+          state.posts = mergePostCollections(postOlderCollections, postCollections);
+          state.feedHasMore = [...postCollectionHasMore.values()].some(Boolean);
           saveLocalPosts(state.posts);
           if (state.activeView === "dashboard") renderDashboard();
         },
@@ -1297,9 +1340,54 @@
           console.error("[ChatLedger] Could not sync posts:", err);
           showToast("Some posts could not be loaded.");
         },
-        communityId
+        communityId,
+        pageSize
       );
       postsUnsubscribe.set(key, unsubscribe);
+    }
+
+  }
+
+  async function loadOlderPosts() {
+    if (state.feedLoadingMore || !state.feedHasMore) return;
+    const bridge = window.CHATLEDGER_FIRESTORE;
+    if (!bridge || !bridge.loadMorePosts) {
+      showToast("Older posts are unavailable right now.");
+      return;
+    }
+    state.feedLoadingMore = true;
+    renderDashboard();
+    const communityIds = state.community
+      ? [state.community.id]
+      : [
+          null,
+          ...(state.communities || [])
+            .filter((community) => community.members.includes(state.currentUser.uid))
+            .map((community) => community.id)
+        ];
+    try {
+      const pages = await bridge.loadMorePosts(communityIds, FEED_PAGE_SIZE);
+      for (const page of pages) {
+        const existing = postOlderCollections.get(page.key) || [];
+        const pagePosts = page.docs.filter((post) => !isSample(post));
+        const combined = new Map(
+          [...existing, ...pagePosts].map((post) => [
+            `${post.communityId || "posts"}/${post.id}`,
+            post
+          ])
+        );
+        postOlderCollections.set(page.key, [...combined.values()]);
+        postCollectionHasLoadedMore.set(page.key, true);
+        postCollectionHasMore.set(page.key, page.hasMore);
+      }
+      state.posts = mergePostCollections(postOlderCollections, postCollections);
+      state.feedHasMore = [...postCollectionHasMore.values()].some(Boolean);
+    } catch (err) {
+      console.error("[ChatLedger] Could not load older posts:", err);
+      showToast("Could not load older posts: " + ((err && (err.code || err.message)) || "error"));
+    } finally {
+      state.feedLoadingMore = false;
+      if (state.activeView === "dashboard") renderDashboard();
     }
   }
 
@@ -1436,6 +1524,7 @@
       );
     }
     state.dashTab = "profile";
+    syncPostSubscriptions();
     state.editing = null;
     watchUserDoc(uid);
     renderDashboard();
@@ -1756,6 +1845,7 @@
   function navigateToDashboard(tab) {
     if (tab) state.dashTab = tab;
     state.activeView = "dashboard";
+    syncPostSubscriptions();
     const mainEl = document.getElementById("top");
     const footerEl = document.querySelector(".site-footer");
     const dashEl = document.getElementById("dashboardView");
@@ -2894,7 +2984,10 @@
                 <div class="prof-stats"><div><b>${profilePosts.length}</b><span>Posts</span></div><button type="button" class="profile-stat-button" data-profile-users="followers"><b>${followers.length}</b><span>Followers</span></button><button type="button" class="profile-stat-button" data-profile-users="following"><b>${following.length}</b><span>Following</span></button><div><b>${profileReplies.reduce((sum, post) => sum + post.comments.filter((comment) => comment.authorUid === profileUid).length, 0)}</b><span>Replies</span></div>${isOwnProfile ? `<div><b>${totalLikesReceived}</b><span>Likes received</span></div>` : ""}</div>
               </div>
               ${isOwnProfile ? `<button type="button" class="btn btn-secondary btn-sm" id="editProfileBtn">Edit profile</button><button type="button" class="btn btn-secondary btn-sm" data-dash-tab="saved">${icon("bookmark")} Saved</button><button type="button" class="btn btn-secondary btn-sm" data-dash-tab="settings" title="Settings" aria-label="Settings">${icon("settings")}</button>` : `<button type="button" class="btn ${iFollow ? "btn-secondary" : "btn-primary"} btn-sm" data-follow="${escapeHtml(profileUid)}">${iFollow ? "Unfollow" : state.followRequested ? "Requested" : "Follow"}</button><button type="button" class="btn btn-secondary btn-sm" data-message-user="${escapeHtml(profileUid)}">${icon("chat")} Message</button>`}
-            </div><div class="profile-tabs">${["posts", "replies", "media", "reposts"].map((tab) => `<button type="button" class="profile-tab ${state.profileTab === tab ? "active" : ""}" data-profile-tab="${tab}">${tab.charAt(0).toUpperCase() + tab.slice(1)}</button>`).join("")}</div>` : ""}${messageHtml || activityHtml || settingsHtml || feedBodyHtml}</div>
+            </div><div class="profile-tabs">${["posts", "replies", "media", "reposts"].map((tab) => `<button type="button" class="profile-tab ${state.profileTab === tab ? "active" : ""}" data-profile-tab="${tab}">${tab.charAt(0).toUpperCase() + tab.slice(1)}</button>`).join("")}</div>` : ""}${messageHtml || activityHtml || settingsHtml || feedBodyHtml}            </div>
+            ${state.dashTab === "feed" && state.feedHasMore
+              ? `<div class="feed-load-more"><button type="button" class="btn btn-secondary btn-sm" data-load-more-posts ${state.feedLoadingMore ? "disabled" : ""}>${state.feedLoadingMore ? "Loading…" : "Load older posts"}</button></div>`
+              : ""}
           </div>
 
           <!-- Right Community Insights Rail -->
@@ -3043,6 +3136,7 @@
       } else {
         state.dashTab = action;
       }
+      syncPostSubscriptions();
       renderDashboard();
     }));
     const privateToggle = container.querySelector("[data-private-toggle]");
@@ -3204,12 +3298,22 @@
         state.profileUid = null;
         state.editing = null;
         state.dashTab = btn.dataset.dashTab;
+        if (state.dashTab !== "messages") {
+          state.activeConversationId = null;
+          if (conversationMessagesUnsubscribe) conversationMessagesUnsubscribe();
+          conversationMessagesUnsubscribe = null;
+        }
+        syncPostSubscriptions();
         renderDashboard();
       });
     });
+    container.querySelectorAll("[data-load-more-posts]").forEach((btn) => btn.addEventListener("click", () => {
+      loadOlderPosts();
+    }));
     container.querySelectorAll("[data-compose-nav]").forEach((btn) => btn.addEventListener("click", () => {
       state.dashTab = "feed";
       if (state.community) openCommunity(null);
+      syncPostSubscriptions();
       renderDashboard();
       window.setTimeout(() => document.getElementById("postComposerInput")?.focus(), 0);
     }));
