@@ -48,6 +48,8 @@
     activeView: "landing",
     dashTab: "feed",
     dashSearch: "",
+    searchMode: "posts",
+    feedMode: "forYou",
     composerText: "",
     composerPreview: false,
     composerCodeMode: false,
@@ -63,6 +65,7 @@
     emojiOpen: false,
     openComments: {},
     posts: [],
+    stories: [],
     postsMode: "local",
     firestoreError: ""
   };
@@ -1034,7 +1037,10 @@
   const FIREBASE_RUNTIME_KEY = "chatledger-firebase-runtime";
   const POSTS_STORAGE_KEY = "chatledger-community-posts-v1";
   let firestoreDb = null;
-  let postsUnsubscribe = null;
+  const postsUnsubscribe = new Map();
+  const postCollections = new Map();
+  let storiesUnsubscribe = null;
+  let storyExpiryTimer = null;
 
   const EMOJI_CATEGORIES = {
     popular: ["😀", "🔥", "🚀", "💡", "👏", "❤️", "🎉", "✅", "💬", "🙌", "⚡", "✨", "😎", "🤩", "🙏", "👍"],
@@ -1091,8 +1097,19 @@
             if (!wasSignedIn && (window.location.hash === "#dashboard" || state.activeView === "dashboard")) {
               renderDashboard();
             }
-          } else if (state.activeView === "dashboard") {
-            renderDashboard();
+          } else {
+            stopPostSubscriptions();
+            if (storiesUnsubscribe) {
+              storiesUnsubscribe();
+              storiesUnsubscribe = null;
+            }
+            if (storyExpiryTimer !== null) {
+              window.clearInterval(storyExpiryTimer);
+              storyExpiryTimer = null;
+            }
+            state.stories = [];
+            state.postsMode = "local";
+            if (state.activeView === "dashboard") renderDashboard();
           }
         });
       }
@@ -1165,21 +1182,100 @@
   function saveLocalPosts(posts) {
     if (state.community) return;
     try {
-      localStorage.setItem(POSTS_STORAGE_KEY, JSON.stringify(posts));
+      localStorage.setItem(
+        POSTS_STORAGE_KEY,
+        JSON.stringify(posts.filter((post) => !post.communityId))
+      );
     } catch (e) {}
   }
 
+  function stopPostSubscriptions() {
+    for (const unsubscribe of postsUnsubscribe.values()) unsubscribe();
+    postsUnsubscribe.clear();
+    postCollections.clear();
+    state.posts = [];
+  }
+
+  function syncPostSubscriptions() {
+    const bridge = window.CHATLEDGER_FIRESTORE;
+    if (!firestoreDb || !bridge || !bridge.subscribePosts) return;
+    const communityIds = state.community
+      ? [state.community.id]
+      : [
+          null,
+          ...(state.communities || [])
+            .filter((community) => community.members.includes(state.currentUser.uid))
+            .map((community) => community.id)
+        ];
+    const desired = new Map(
+      communityIds.map((id) => [id === null ? "public" : `community:${id}`, id])
+    );
+    let removedPosts = false;
+    for (const [key, unsubscribe] of postsUnsubscribe) {
+      if (!desired.has(key)) {
+        unsubscribe();
+        postsUnsubscribe.delete(key);
+        postCollections.delete(key);
+        removedPosts = true;
+      }
+    }
+    if (removedPosts) {
+      state.posts = [...postCollections.values()]
+        .flat()
+        .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+      saveLocalPosts(state.posts);
+      if (state.activeView === "dashboard") renderDashboard();
+    }
+    for (const [key, communityId] of desired) {
+      if (postsUnsubscribe.has(key)) continue;
+      const unsubscribe = bridge.subscribePosts(
+        (docs, isEmpty, fromCache) => {
+          if (fromCache && isEmpty) return;
+          state.postsMode = "firestore";
+          state.firestoreError = "";
+          postCollections.set(key, docs.filter((post) => !isSample(post)));
+          state.posts = [...postCollections.values()]
+            .flat()
+            .sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
+          saveLocalPosts(state.posts);
+          if (state.activeView === "dashboard") renderDashboard();
+        },
+        (err) => {
+          state.firestoreError = (err && err.code) || "unavailable";
+          console.error("[ChatLedger] Could not sync posts:", err);
+          showToast("Some posts could not be loaded.");
+        },
+        communityId
+      );
+      postsUnsubscribe.set(key, unsubscribe);
+    }
+  }
+
+  function refreshStoriesSubscription() {
+    const bridge = window.CHATLEDGER_FIRESTORE;
+    if (!firestoreDb || !bridge || !bridge.subscribeStories) return;
+    if (storiesUnsubscribe) storiesUnsubscribe();
+    storiesUnsubscribe = bridge.subscribeStories(
+      (stories) => {
+        const now = Date.now();
+        state.stories = stories.filter((story) => story.expiresAtMs > now);
+        if (state.activeView === "dashboard") renderDashboard();
+      },
+      (err) => {
+        console.error("[ChatLedger] Could not load stories:", err);
+        showToast("Stories could not be loaded.");
+      }
+    );
+  }
+
   async function subscribeCommunityPosts() {
+    stopPostSubscriptions();
     state.posts = loadLocalPosts();
     const bridge = window.CHATLEDGER_FIRESTORE;
     if (!bridge || typeof firebase === "undefined" || !firebase.apps.length) {
       state.postsMode = "local";
       if (state.activeView === "dashboard") renderDashboard();
       return;
-    }
-    if (postsUnsubscribe) {
-      postsUnsubscribe();
-      postsUnsubscribe = null;
     }
     try {
       const db = await bridge.connect(firebase.app());
@@ -1189,8 +1285,14 @@
         return;
       }
       firestoreDb = db;
+      state.postsMode = "firestore";
       watchCommunities();
       startUserSync();
+      syncPostSubscriptions();
+      refreshStoriesSubscription();
+      if (storyExpiryTimer === null) {
+        storyExpiryTimer = window.setInterval(refreshStoriesSubscription, 30000);
+      }
       if (!state.peopleUnsubscribe && bridge.subscribeUsers) {
         state.peopleUnsubscribe = bridge.subscribeUsers((people) => {
           state.people = people;
@@ -1201,29 +1303,12 @@
           state.peopleErrorShown = true;
         });
       }
-      if (postsUnsubscribe) postsUnsubscribe();
     } catch (err) {
       state.postsMode = "local";
       if (state.activeView === "dashboard") renderDashboard();
       return;
     }
 
-    postsUnsubscribe = bridge.subscribePosts(
-      (docs, isEmpty, fromCache) => {
-        if (fromCache && isEmpty) return;
-        state.postsMode = "firestore";
-        state.firestoreError = "";
-        state.posts = docs.filter((p) => !isSample(p));
-        saveLocalPosts(state.posts);
-        if (state.activeView === "dashboard") renderDashboard();
-      },
-      (err) => {
-        state.postsMode = "local";
-        state.firestoreError = (err && err.code) || "unavailable";
-        state.posts = loadLocalPosts();
-        if (state.activeView === "dashboard") renderDashboard();
-      }
-    );
   }
 
   /* Profiles, members, follow, edit */
@@ -1261,18 +1346,28 @@
     try { await window.CHATLEDGER_FIRESTORE.setFollow(me, uid, !isFollowing); }
     catch (err) { showToast("Could not update follow: " + (err.code || "error")); }
   }
-  async function saveEdit(postId) {
+  async function saveEdit(postId, communityId) {
     const text = (state.editing && state.editing.text || "").trim();
     if (!text) return showToast("A post can't be empty.");
-    const post = state.posts.find((p) => p.id === postId);
+    const post = state.posts.find(
+      (p) => p.id === postId && (p.communityId || null) === communityId
+    );
     if (!post) return;
     post.content = text.slice(0, 600);
     post.editedAtMs = Date.now();
     state.editing = null;
     saveLocalPosts(state.posts);
     renderDashboard();
-    try { await window.CHATLEDGER_FIRESTORE.updatePostText(postId, post.content); showToast("Post updated."); }
+    try { await window.CHATLEDGER_FIRESTORE.updatePostText(postId, post.content, post.communityId || null); showToast("Post updated."); }
     catch (err) { showToast("Could not save edit: " + (err.code || "error")); }
+  }
+  function postCommunityId(postId, source) {
+    const article = source && source.closest
+      ? source.closest("[data-post-id]")
+      : null;
+    if (article) return article.dataset.communityId || null;
+    const post = state.posts.find((item) => item.id === postId);
+    return post ? post.communityId || null : state.community ? state.community.id : null;
   }
   function closeOverlay() { const o = document.getElementById("overlayRoot"); if (o) o.remove(); }
   async function openMembers(id) {
@@ -1298,18 +1393,53 @@
     list.querySelectorAll("[data-uid]").forEach((r) => r.addEventListener("click", () => openProfile(r.dataset.uid)));
   }
 
+  async function openProfileUsers(field) {
+    const uid = state.profileUid || state.currentUser.uid;
+    const profile = state.users[uid] || {};
+    const userIds = Array.isArray(profile[field]) ? profile[field] : [];
+    closeOverlay();
+    const overlay = document.createElement("div");
+    overlay.className = "ovl";
+    overlay.id = "overlayRoot";
+    overlay.innerHTML = `<section class="ovl-card" role="dialog" aria-modal="true" aria-label="${field}"><div class="story-dialog-heading"><strong>${field === "followers" ? "Followers" : "Following"} · ${userIds.length}</strong><button type="button" class="btn btn-ghost btn-sm" data-story-close>Close</button></div><div>Loading…</div></section>`;
+    overlay.addEventListener("click", (event) => {
+      if (event.target === overlay || event.target.closest("[data-story-close]")) closeOverlay();
+    });
+    document.body.appendChild(overlay);
+    if (!userIds.length) {
+      overlay.querySelector("section > div:last-child").textContent = "No people to show yet.";
+      return;
+    }
+    const users = await window.CHATLEDGER_FIRESTORE.getUsers(userIds);
+    if (!overlay.isConnected) return;
+    const list = overlay.querySelector("section > div:last-child");
+    list.innerHTML = userIds.map((personId) => {
+      const person = users[personId] || {};
+      const name = person.displayName || "Member";
+      const avatar = person.photoURL
+        ? `<img src="${escapeHtml(person.photoURL)}" alt="" referrerpolicy="no-referrer">`
+        : escapeHtml(name.trim().charAt(0).toUpperCase());
+      return `<button type="button" class="mem-row profile-user-row" data-uid="${escapeHtml(personId)}"><span class="user-avatar">${avatar}</span><span>${escapeHtml(name)}</span>${person.username ? `<small>@${escapeHtml(person.username)}</small>` : ""}</button>`;
+    }).join("");
+    list.querySelectorAll("[data-uid]").forEach((row) => row.addEventListener("click", () => openProfile(row.dataset.uid)));
+  }
+
   /* Communities */
   let communitiesUnsubscribe = null;
   function watchCommunities() {
     if (communitiesUnsubscribe) return;
     communitiesUnsubscribe = window.CHATLEDGER_FIRESTORE.subscribeCommunities(
-      (list) => { state.communities = list; if (state.activeView === "dashboard") renderDashboard(); },
+      (list) => {
+        state.communities = list;
+        if (!state.community) syncPostSubscriptions();
+        if (state.activeView === "dashboard") renderDashboard();
+      },
       (err) => { communitiesUnsubscribe = null; showToast("Communities unavailable: " + err.code); }
     );
   }
 
   function openCommunity(c) {
-    if (postsUnsubscribe) { postsUnsubscribe(); postsUnsubscribe = null; }
+    stopPostSubscriptions();
     state.community = c;
     state.posts = [];
     state.dashSearch = "";
@@ -1692,6 +1822,7 @@
       saves: [],
       comments: [],
       reposts: [],
+      ...(state.community ? { communityId: state.community.id } : {}),
       ...(state.composerPoll ? {
         poll: {
           question: pollQuestion,
@@ -1737,10 +1868,12 @@
       : "Saved on this device only: database not connected.");
   }
 
-  async function togglePostReaction(postId, field) {
+  async function togglePostReaction(postId, field, communityId = postCommunityId(postId)) {
     const user = state.currentUser;
     if (!user) return;
-    const post = state.posts.find((p) => p.id === postId);
+    const post = state.posts.find(
+      (p) => p.id === postId && (p.communityId || null) === communityId
+    );
     if (!post) return;
     const arr = Array.isArray(post[field]) ? [...post[field]] : [];
     const exists = arr.includes(user.uid);
@@ -1756,19 +1889,27 @@
 
     if (window.CHATLEDGER_FIRESTORE && state.postsMode === "firestore") {
       try {
-        await window.CHATLEDGER_FIRESTORE.toggleReaction(postId, field, user.uid, !exists);
+        await window.CHATLEDGER_FIRESTORE.toggleReaction(
+          postId,
+          field,
+          user.uid,
+          !exists,
+          post.communityId || null
+        );
       } catch (err) {
         showToast("Could not sync reaction: " + ((err && err.code) || "error"));
       }
     }
   }
 
-  async function addPostComment(postId, text) {
+  async function addPostComment(postId, text, communityId = postCommunityId(postId)) {
     const user = state.currentUser;
     if (!user) return;
     const clean = (text || "").trim();
     if (!clean) return;
-    const post = state.posts.find((p) => p.id === postId);
+    const post = state.posts.find(
+      (p) => p.id === postId && (p.communityId || null) === communityId
+    );
     if (!post) return;
     const comment = {
       id: "c-" + Date.now() + "-" + Math.random().toString(36).slice(2, 5),
@@ -1785,7 +1926,11 @@
 
     if (window.CHATLEDGER_FIRESTORE && state.postsMode === "firestore") {
       try {
-        await window.CHATLEDGER_FIRESTORE.addComment(postId, comment);
+        await window.CHATLEDGER_FIRESTORE.addComment(
+          postId,
+          comment,
+          post.communityId || null
+        );
         showToast("Reply posted!");
       } catch (err) {
         showToast("Could not sync reply: " + ((err && err.code) || "error"));
@@ -1795,23 +1940,117 @@
     }
   }
 
-  async function deleteOwnPost(postId) {
+  async function deleteOwnPost(postId, communityId = postCommunityId(postId)) {
     const user = state.currentUser;
     if (!user) return;
-    const post = state.posts.find((p) => p.id === postId);
+    const post = state.posts.find(
+      (p) => p.id === postId && (p.communityId || null) === communityId
+    );
     if (!post || post.authorUid !== user.uid) return;
-    state.posts = state.posts.filter((p) => p.id !== postId);
+    state.posts = state.posts.filter(
+      (p) => p.id !== postId || (p.communityId || null) !== communityId
+    );
     saveLocalPosts(state.posts);
     renderDashboard();
     showToast("Post deleted.");
 
     if (window.CHATLEDGER_FIRESTORE && state.postsMode === "firestore") {
       try {
-        await window.CHATLEDGER_FIRESTORE.deletePost(postId);
+        await window.CHATLEDGER_FIRESTORE.deletePost(
+          postId,
+          post.communityId || null
+        );
       } catch (err) {
         showToast("Delete failed: " + ((err && err.code) || "error"));
       }
     }
+  }
+
+  function openStoryComposer() {
+    const user = state.currentUser;
+    const bridge = window.CHATLEDGER_FIRESTORE;
+    if (!user || !bridge || state.postsMode !== "firestore") {
+      showToast("Connect to Firebase before sharing a story.");
+      return;
+    }
+    closeOverlay();
+    const overlay = document.createElement("div");
+    overlay.className = "ovl";
+    overlay.id = "overlayRoot";
+    overlay.innerHTML = `
+      <form class="ovl-card story-compose-card" role="dialog" aria-modal="true" aria-label="Create a story">
+        <div class="story-dialog-heading">
+          <div><h3>Create a story</h3><p>Visible for 24 hours</p></div>
+          <button type="button" class="btn btn-ghost btn-sm" data-story-close>Close</button>
+        </div>
+        <textarea class="edit-box" name="storyText" maxlength="280" rows="5" required placeholder="Share a quick update..."></textarea>
+        <div class="story-compose-footer"><span data-story-count>0 / 280</span><button type="submit" class="btn btn-primary btn-sm">Share story</button></div>
+      </form>`;
+    overlay.addEventListener("click", (event) => {
+      if (event.target === overlay || event.target.closest("[data-story-close]")) closeOverlay();
+    });
+    const form = overlay.querySelector("form");
+    const textarea = form.querySelector("textarea");
+    const count = form.querySelector("[data-story-count]");
+    const submit = form.querySelector('[type="submit"]');
+    textarea.addEventListener("input", () => { count.textContent = `${textarea.value.length} / 280`; });
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const text = textarea.value.trim();
+      if (!text || text.length > 280 || submit.disabled) return;
+      submit.disabled = true;
+      submit.textContent = "Sharing…";
+      const createdAtMs = Date.now();
+      try {
+        await bridge.createStory({
+          authorUid: user.uid,
+          authorName: user.displayName || "Member",
+          authorPhoto: user.photoURL || "",
+          text,
+          createdAtMs,
+          expiresAtMs: createdAtMs + 24 * 60 * 60 * 1000
+        });
+        closeOverlay();
+        refreshStoriesSubscription();
+        showToast("Story shared for 24 hours.");
+      } catch (err) {
+        console.error("[ChatLedger] Could not publish story:", err);
+        showToast("Could not publish story: " + ((err && (err.code || err.message)) || "error"));
+        submit.disabled = false;
+        submit.textContent = "Share story";
+      }
+    });
+    document.body.appendChild(overlay);
+    textarea.focus();
+  }
+
+  function openStory(uid) {
+    const story = state.stories
+      .filter((item) => item.authorUid === uid && item.expiresAtMs > Date.now())
+      .sort((a, b) => b.createdAtMs - a.createdAtMs)[0];
+    if (!story) return;
+    closeOverlay();
+    const overlay = document.createElement("div");
+    overlay.className = "ovl";
+    overlay.id = "overlayRoot";
+    overlay.innerHTML = `
+      <section class="ovl-card story-viewer" role="dialog" aria-modal="true" aria-label="${escapeHtml(story.authorName)}’s story">
+        <div class="story-dialog-heading">
+          <div class="story-author">
+            <span class="user-avatar">${story.authorPhoto
+              ? `<img src="${escapeHtml(story.authorPhoto)}" alt="" referrerpolicy="no-referrer">`
+              : escapeHtml((story.authorName || "M").trim().charAt(0).toUpperCase())}</span>
+            <span><strong>${escapeHtml(story.authorName || "Member")}</strong><small>${formatRelativeTime(story.createdAtMs)}</small></span>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" data-story-close>Close</button>
+        </div>
+        <div class="story-viewer-text">${escapeHtml(story.text)}</div>
+        <div class="story-expiry-note">This story expires 24 hours after it was shared.</div>
+      </section>`;
+    overlay.addEventListener("click", (event) => {
+      if (event.target === overlay || event.target.closest("[data-story-close]")) closeOverlay();
+    });
+    document.body.appendChild(overlay);
   }
 
   const ICONS = {
@@ -1889,13 +2128,28 @@
             : state.profileTab === "replies" ? profileReplies : profilePosts
       )
         : allPosts;
+    if (
+      state.dashTab === "feed" &&
+      !state.community &&
+      state.feedMode === "following"
+    ) {
+      visiblePosts = visiblePosts.filter(
+        (post) => post.authorUid === user.uid || following.includes(post.authorUid)
+      );
+    }
     const q = state.dashSearch.trim().toLowerCase();
-    if (q) {
+    if (q && state.searchMode === "posts") {
       visiblePosts = visiblePosts.filter((p) =>
         (p.content || "").toLowerCase().includes(q) ||
         (p.authorName || "").toLowerCase().includes(q)
       );
     }
+    const matchingPeople = q && state.searchMode === "people"
+      ? state.people.filter((person) =>
+          person.uid !== user.uid &&
+          `${person.displayName || ""} ${person.username || ""}`.toLowerCase().includes(q)
+        )
+      : [];
 
     const topSaved = [...allPosts]
       .sort((a, b) => ((b.saves || []).length + (b.likes || []).length) - ((a.saves || []).length + (a.likes || []).length))
@@ -1944,7 +2198,7 @@
       profile: { title: isOwnProfile ? "My Profile" : profName, desc: isOwnProfile ? "Your details and everything you have posted." : "Posts shared by this member." }
     };
     const meta = state.dashTab === "communities" ? { title: "Communities", desc: "Create or join a community." }
-      : state.community ? { title: state.community.name, desc: "Only members see these posts." }
+      : state.community ? { title: state.community.name, desc: state.community.description || "Only members see these posts." }
       : tabTitles[state.dashTab] || tabTitles.feed;
     const profileEditorHtml = state.showProfileEditor && isOwnProfile ? `
       <div class="ovl" id="profileEditOverlay" role="dialog" aria-modal="true" aria-label="Edit profile">
@@ -1981,6 +2235,30 @@
             ${person.username ? `<span style="display:block;font-size:11px;color:var(--ink-muted);">@${escapeHtml(person.username)}</span>` : ""}
             <button type="button" class="btn btn-secondary btn-sm" data-follow-suggest="${escapeHtml(person.uid)}" style="margin-top:7px;">Follow</button>
           </div>`).join("")}
+        </div>
+      </section>` : "";
+
+    const storiesByAuthor = new Map();
+    for (const story of [...state.stories].sort((a, b) => a.createdAtMs - b.createdAtMs)) {
+      if (story.expiresAtMs > Date.now()) storiesByAuthor.set(story.authorUid, story);
+    }
+    const ownStory = storiesByAuthor.get(user.uid);
+    const storiesHtml = state.dashTab === "feed" && !state.community ? `
+      <section class="story-strip" aria-label="Stories">
+        <div class="story-list">
+          <div class="story-card">
+            ${ownStory ? `<button type="button" class="story-view" data-story-user="${escapeHtml(user.uid)}" aria-label="View your story">` : '<div class="story-view">'}
+              <span class="story-avatar-ring"><span class="user-avatar">${renderAvatar(user.displayName || "Member", user.photoURL || "")}</span></span>
+              <span class="story-name">Your story</span>
+            ${ownStory ? "</button>" : "</div>"}
+            <button type="button" class="story-add" data-story-compose aria-label="Create a story">+</button>
+          </div>
+          ${[...storiesByAuthor.values()]
+            .filter((story) => story.authorUid !== user.uid)
+            .map((story) => `<button type="button" class="story-view story-card" data-story-user="${escapeHtml(story.authorUid)}" aria-label="View ${escapeHtml(story.authorName)}’s story">
+              <span class="story-avatar-ring"><span class="user-avatar">${renderAvatar(story.authorName || "Member", story.authorPhoto || "")}</span></span>
+              <span class="story-name">${escapeHtml(story.authorName || "Member")}</span>
+            </button>`).join("")}
         </div>
       </section>` : "";
 
@@ -2055,7 +2333,19 @@
       </div>
     ` : "";
 
-    const feedBodyHtml = state.dashTab === "communities" ? communitiesHtml() : (visiblePosts.length === 0 ? `
+    const peopleResultsHtml = matchingPeople.length
+      ? `<div class="people-results">${matchingPeople.map((person) => `
+          <button type="button" class="people-result" data-open-profile="${escapeHtml(person.uid)}">
+            <span class="user-avatar">${renderAvatar(person.displayName || "Member", person.photoURL || "")}</span>
+            <span><strong>${escapeHtml(person.displayName || "Member")}</strong>${person.username ? `<small>@${escapeHtml(person.username)}</small>` : ""}</span>
+          </button>`).join("")}</div>`
+      : `<div class="dash-empty"><h3>No people found</h3><p>Try a different name or username.</p></div>`;
+    const peopleSearchHtml = q
+      ? peopleResultsHtml
+      : `<div class="dash-empty"><h3>Search for people</h3><p>Enter a name or username to find a member.</p></div>`;
+    const feedBodyHtml = state.dashTab === "communities" ? communitiesHtml() :
+      state.searchMode === "people" ? peopleSearchHtml :
+      (visiblePosts.length === 0 ? `
       <div class="dash-empty">
         <div style="font-size:32px; margin-bottom:8px;">${state.dashTab === "saved" ? icon("bookmark") : icon("chat")}</div>
         <h3 style="font-size:19px; margin-bottom:6px;">
@@ -2090,7 +2380,7 @@
       const editing = state.editing && state.editing.id === post.id;
 
       return `
-        <article class="thread-post ${state.animatedPostId === post.id ? "thread-post-enter" : ""}" data-post-id="${escapeHtml(post.id)}">
+        <article class="thread-post ${state.animatedPostId === post.id ? "thread-post-enter" : ""}" data-post-id="${escapeHtml(post.id)}" data-community-id="${escapeHtml(post.communityId || "")}">
           <div class="thread-gutter">
             <div class="user-avatar clickable" data-open-profile="${escapeHtml(post.authorUid || "")}" style="width:40px; height:40px;">${renderAvatar(post.authorName, post.authorPhoto)}</div>
             ${commentsOpen ? `<div class="thread-line"></div>` : ""}
@@ -2191,7 +2481,18 @@
             ${state.dashTab !== "profile" && state.dashTab !== "communities" ? `
               <div class="dash-search-bar">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="color:var(--ink-muted);"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
-                <input id="dashSearchInput" class="dash-search-input" type="text" value="${escapeHtml(state.dashSearch)}" placeholder="Search posts, tags, or authors..." />
+                <input id="dashSearchInput" class="dash-search-input" type="text" value="${escapeHtml(state.dashSearch)}" placeholder="${state.searchMode === "people" ? "Search people by name or username..." : "Search posts, tags, or authors..."}" />
+                <div class="segmented-control dash-search-mode" aria-label="Search type">
+                  <button type="button" class="seg-btn ${state.searchMode === "posts" ? "active" : ""}" data-search-mode="posts" aria-pressed="${state.searchMode === "posts"}">Threads</button>
+                  <button type="button" class="seg-btn ${state.searchMode === "people" ? "active" : ""}" data-search-mode="people" aria-pressed="${state.searchMode === "people"}">People</button>
+                </div>
+              </div>
+            ` : ""}
+
+            ${state.dashTab === "feed" && !state.community ? `
+              <div class="feed-mode-switch" aria-label="Feed filter">
+                <button type="button" class="seg-btn ${state.feedMode === "forYou" ? "active" : ""}" data-feed-mode="forYou">For you</button>
+                <button type="button" class="seg-btn ${state.feedMode === "following" ? "active" : ""}" data-feed-mode="following">Following</button>
               </div>
             ` : ""}
 
@@ -2205,6 +2506,7 @@
               </div>
               <details><summary>Community guidelines</summary>Be respectful, stay on topic and protect other people's privacy.</details>
             </div>` : ""}
+            ${storiesHtml}
             ${suggestedPeopleHtml}
             ${composerHtml}
             <div>${state.dashTab === "profile" ? `<div class="prof-head">
@@ -2215,7 +2517,7 @@
                 ${profUsername ? `<span style="font-size:13px;color:var(--ink-muted);">@${escapeHtml(profUsername)}</span>` : ""}
                 ${profBio ? `<p style="margin:7px 0;color:var(--ink-secondary);">${escapeHtml(profBio)}</p>` : ""}
                 ${profWebsite || profLocation ? `<div style="font-size:12px;color:var(--ink-muted);">${profLocation ? `${escapeHtml(profLocation)} ` : ""}${profWebsite ? `<a href="${escapeHtml(profWebsite)}" target="_blank" rel="noopener noreferrer">${escapeHtml(profWebsite)}</a>` : ""}</div>` : ""}
-                <div class="prof-stats"><div><b>${profilePosts.length}</b><span>Posts</span></div><div><b>${followers.length}</b><span>Followers</span></div><div><b>${following.length}</b><span>Following</span></div><div><b>${profileReplies.reduce((sum, post) => sum + post.comments.filter((comment) => comment.authorUid === profileUid).length, 0)}</b><span>Replies</span></div>${isOwnProfile ? `<div><b>${totalLikesReceived}</b><span>Likes received</span></div>` : ""}</div>
+                <div class="prof-stats"><div><b>${profilePosts.length}</b><span>Posts</span></div><button type="button" class="profile-stat-button" data-profile-users="followers"><b>${followers.length}</b><span>Followers</span></button><button type="button" class="profile-stat-button" data-profile-users="following"><b>${following.length}</b><span>Following</span></button><div><b>${profileReplies.reduce((sum, post) => sum + post.comments.filter((comment) => comment.authorUid === profileUid).length, 0)}</b><span>Replies</span></div>${isOwnProfile ? `<div><b>${totalLikesReceived}</b><span>Likes received</span></div>` : ""}</div>
               </div>
               ${isOwnProfile ? `<button type="button" class="btn btn-secondary btn-sm" id="editProfileBtn">Edit profile</button>` : `<button type="button" class="btn ${iFollow ? "btn-secondary" : "btn-primary"} btn-sm" data-follow="${escapeHtml(profileUid)}">${iFollow ? "Unfollow" : "Follow"}</button>`}
             </div><div class="profile-tabs">${["posts", "replies", "media", "reposts"].map((tab) => `<button type="button" class="profile-tab ${state.profileTab === tab ? "active" : ""}" data-profile-tab="${tab}">${tab.charAt(0).toUpperCase() + tab.slice(1)}</button>`).join("")}</div>` : ""}${feedBodyHtml}</div>
@@ -2245,7 +2547,14 @@
     container.querySelectorAll("[data-com]").forEach((btn) => btn.addEventListener("click", () => communityAction(btn.dataset.com, btn.dataset.id)));
     container.querySelectorAll("[data-com-field]").forEach((el) => el.addEventListener("input", () => { state[el.dataset.comField] = el.value; }));
     container.querySelectorAll("[data-like-comment]").forEach((btn) => btn.addEventListener("click", async () => {
-      try { await window.CHATLEDGER_FIRESTORE.toggleCommentLike(btn.dataset.post, btn.dataset.likeComment, user.uid); }
+      try {
+        await window.CHATLEDGER_FIRESTORE.toggleCommentLike(
+          btn.dataset.post,
+          btn.dataset.likeComment,
+          user.uid,
+          postCommunityId(btn.dataset.post, btn)
+        );
+      }
       catch (err) { showToast("Could not like reply: " + (err.code || "error")); }
     }));
     container.querySelectorAll("[data-fmt]").forEach((btn) => btn.addEventListener("mousedown", (e) => e.preventDefault()));
@@ -2253,6 +2562,7 @@
     container.querySelectorAll("[data-open-profile]").forEach((el) => el.addEventListener("click", () => openProfile(el.dataset.openProfile)));
     container.querySelectorAll("[data-members]").forEach((el) => el.addEventListener("click", () => openMembers(el.dataset.members)));
     container.querySelectorAll("[data-follow]").forEach((el) => el.addEventListener("click", () => toggleFollow(el.dataset.follow, iFollow)));
+    container.querySelectorAll("[data-profile-users]").forEach((el) => el.addEventListener("click", () => openProfileUsers(el.dataset.profileUsers)));
     container.querySelectorAll("[data-follow-suggest]").forEach((el) => el.addEventListener("click", async () => {
       try {
         await window.CHATLEDGER_FIRESTORE.setFollow(user.uid, el.dataset.followSuggest, true);
@@ -2264,11 +2574,24 @@
       state.profileTab = el.dataset.profileTab;
       renderDashboard();
     }));
+    container.querySelectorAll("[data-search-mode]").forEach((el) => el.addEventListener("click", () => {
+      state.searchMode = el.dataset.searchMode;
+      renderDashboard();
+      const input = document.getElementById("dashSearchInput");
+      if (input) input.focus();
+    }));
+    container.querySelectorAll("[data-feed-mode]").forEach((el) => el.addEventListener("click", () => {
+      state.feedMode = el.dataset.feedMode;
+      renderDashboard();
+    }));
+    container.querySelectorAll("[data-story-compose]").forEach((el) => el.addEventListener("click", openStoryComposer));
+    container.querySelectorAll("[data-story-user]").forEach((el) => el.addEventListener("click", () => openStory(el.dataset.storyUser)));
     container.querySelectorAll("[data-post-tag]").forEach((el) => el.addEventListener("click", (event) => {
       event.preventDefault();
       if (state.community) openCommunity(null);
       state.dashTab = "feed";
       state.dashSearch = el.dataset.postTag.toLowerCase();
+      state.searchMode = "posts";
       renderDashboard();
     }));
     container.querySelectorAll("[data-post-mention]").forEach((el) => el.addEventListener("click", (event) => {
@@ -2356,13 +2679,16 @@
       }
     });
     container.querySelectorAll("[data-edit-post]").forEach((el) => el.addEventListener("click", () => {
-      const p = state.posts.find((x) => x.id === el.dataset.editPost);
-      if (p) { state.editing = { id: p.id, text: p.content }; renderDashboard(); }
+      const communityId = postCommunityId(el.dataset.editPost, el);
+      const p = state.posts.find((x) => x.id === el.dataset.editPost && (x.communityId || null) === communityId);
+      if (p) { state.editing = { id: p.id, text: p.content, communityId }; renderDashboard(); }
     }));
     const editBox = document.getElementById("editBox");
     if (editBox) { editBox.addEventListener("input", () => { state.editing.text = editBox.value; }); }
     container.querySelectorAll("[data-edit-cancel]").forEach((el) => el.addEventListener("click", () => { state.editing = null; renderDashboard(); }));
-    container.querySelectorAll("[data-edit-save]").forEach((el) => el.addEventListener("click", () => saveEdit(el.dataset.editSave)));
+    container.querySelectorAll("[data-edit-save]").forEach((el) => el.addEventListener("click", () => {
+      saveEdit(el.dataset.editSave, postCommunityId(el.dataset.editSave, el));
+    }));
     container.querySelectorAll("[data-dash-tab]").forEach((btn) => {
       btn.addEventListener("click", () => {
         if (state.community) openCommunity(null);
@@ -2545,13 +2871,25 @@
     });
 
     container.querySelectorAll("[data-like-post]").forEach((btn) => {
-      btn.addEventListener("click", () => togglePostReaction(btn.dataset.likePost, "likes"));
+      btn.addEventListener("click", () => togglePostReaction(
+        btn.dataset.likePost,
+        "likes",
+        postCommunityId(btn.dataset.likePost, btn)
+      ));
     });
     container.querySelectorAll("[data-save-post]").forEach((btn) => {
-      btn.addEventListener("click", () => togglePostReaction(btn.dataset.savePost, "saves"));
+      btn.addEventListener("click", () => togglePostReaction(
+        btn.dataset.savePost,
+        "saves",
+        postCommunityId(btn.dataset.savePost, btn)
+      ));
     });
     container.querySelectorAll("[data-repost-post]").forEach((btn) => {
-      btn.addEventListener("click", () => togglePostReaction(btn.dataset.repostPost, "reposts"));
+      btn.addEventListener("click", () => togglePostReaction(
+        btn.dataset.repostPost,
+        "reposts",
+        postCommunityId(btn.dataset.repostPost, btn)
+      ));
     });
     container.querySelectorAll("[data-share-post]").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -2573,7 +2911,10 @@
       button.addEventListener("click", async () => {
         try {
           await window.CHATLEDGER_FIRESTORE.votePoll(
-            button.dataset.votePoll, button.dataset.pollOption, user.uid
+            button.dataset.votePoll,
+            button.dataset.pollOption,
+            user.uid,
+            postCommunityId(button.dataset.votePoll, button)
           );
         } catch (err) {
           showToast("Could not submit your vote: " + ((err && (err.code || err.message)) || "error"));
@@ -2588,13 +2929,20 @@
       });
     });
     container.querySelectorAll("[data-delete-post]").forEach((btn) => {
-      btn.addEventListener("click", () => deleteOwnPost(btn.dataset.deletePost));
+      btn.addEventListener("click", () => deleteOwnPost(
+        btn.dataset.deletePost,
+        postCommunityId(btn.dataset.deletePost, btn)
+      ));
     });
     container.querySelectorAll("[data-comment-form]").forEach((form) => {
       form.addEventListener("submit", (e) => {
         e.preventDefault();
         const input = form.querySelector("input");
-        addPostComment(form.dataset.commentForm, input.value);
+        addPostComment(
+          form.dataset.commentForm,
+          input.value,
+          postCommunityId(form.dataset.commentForm, form)
+        );
       });
     });
     container.querySelectorAll("[data-jump-post]").forEach((btn) => {
@@ -2845,6 +3193,7 @@
             <label class="field-label">${isHi ? "पासवर्ड" : "Password"}</label>
             <input id="authPassInput" type="password" required class="field-input" placeholder="••••••••" />
           </div>
+          <button type="button" class="btn btn-ghost btn-sm" id="authForgotPassword" style="width:100%;margin-bottom:8px;">${isHi ? "पासवर्ड भूल गए?" : "Forgot password?"}</button>
           <button type="submit" class="btn btn-primary" style="width:100%;">${isHi ? "साइन इन करें →" : "Sign In →"}</button>
         </form>
       `;
@@ -2906,6 +3255,27 @@
         errBox.style.display = "block";
       }
     });
+    const forgotPasswordBtn = document.getElementById("authForgotPassword");
+    if (forgotPasswordBtn) {
+      forgotPasswordBtn.addEventListener("click", async () => {
+        const email = document.getElementById("authEmailInput").value.trim();
+        const errBox = document.getElementById("authErrorBox");
+        if (!email || !email.includes("@")) {
+          errBox.textContent = "Enter your email address first.";
+          errBox.style.display = "block";
+          return;
+        }
+        try {
+          if (!initFirebaseAuth()) throw new Error("Firebase is not configured.");
+          await firebase.auth().sendPasswordResetEmail(email);
+          errBox.textContent = "Password reset email sent.";
+          errBox.style.display = "block";
+        } catch (err) {
+          errBox.textContent = formatFirebaseError(err);
+          errBox.style.display = "block";
+        }
+      });
+    }
   }
 
   document.addEventListener("click", (e) => {

@@ -858,8 +858,14 @@
     }
 
     let scope = null; // community id, or null for the public feed
-    const path = () => (scope ? ["communities", scope, "posts"] : ["posts"]);
-    const ref = (id) => doc(activeDb, ...path(), id);
+    const path = (communityId = scope) => (communityId
+      ? ["communities", communityId, "posts"]
+      : ["posts"]);
+    const ref = (id, communityId) => doc(
+      activeDb,
+      ...(communityId === undefined ? path() : path(communityId)),
+      id
+    );
 
     window.CHATLEDGER_FIRESTORE = {
       setScope(id) { scope = id; },
@@ -883,9 +889,9 @@
         await uploadBytes(mediaRef, file, { contentType });
         return { url: await getDownloadURL(mediaRef), type, storagePath, fileName: file.name, contentType };
       },
-      async votePoll(postId, optionId, uid) {
+      async votePoll(postId, optionId, uid, communityId) {
         await runTransaction(activeDb, async (tx) => {
-          const snap = await tx.get(ref(postId));
+          const snap = await tx.get(ref(postId, communityId));
           if (!snap.exists()) throw new Error("post-not-found");
           const poll = snap.data().poll;
           if (!poll || !Array.isArray(poll.options)) throw new Error("poll-not-found");
@@ -898,7 +904,7 @@
             return { ...option, voters: next };
           });
           if (!selected) throw new Error("poll-option-not-found");
-          tx.update(ref(postId), { poll: { ...poll, options } });
+          tx.update(ref(postId, communityId), { poll: { ...poll, options } });
         });
       },
       watchUser(uid, cb) {
@@ -910,9 +916,11 @@
       },
       async getUsers(uids) {
         const out = {};
-        await Promise.all(uids.slice(0, 60).map(async (uid) => {
-          try { const s = await getDoc(doc(activeDb, "users", uid)); out[uid] = s.exists() ? s.data() : {}; } catch (e) { out[uid] = {}; }
-        }));
+        for (let offset = 0; offset < uids.length; offset += 60) {
+          await Promise.all(uids.slice(offset, offset + 60).map(async (uid) => {
+            try { const s = await getDoc(doc(activeDb, "users", uid)); out[uid] = s.exists() ? s.data() : {}; } catch (e) { out[uid] = {}; }
+          }));
+        }
         return out;
       },
       setFollow(me, other, on) {
@@ -921,7 +929,7 @@
         b.set(doc(activeDb, "users", other), { followers: on ? arrayUnion(me) : arrayRemove(me) }, { merge: true });
         return b.commit();
       },
-      updatePostText(id, text) { return updateDoc(ref(id), { content: text, editedAtMs: Date.now() }); },
+      updatePostText(id, text, communityId) { return updateDoc(ref(id, communityId), { content: text, editedAtMs: Date.now() }); },
       subscribeCommunities(cb, onError) {
         return onSnapshot(collection(activeDb, "communities"),
           (snap) => cb(snap.docs.map((d) => Object.assign({ id: d.id }, d.data()))), onError);
@@ -930,15 +938,30 @@
       setMember(id, uid, join) {
         return updateDoc(doc(activeDb, "communities", id), { members: join ? arrayUnion(uid) : arrayRemove(uid) });
       },
-      toggleCommentLike(postId, commentId, uid) {
+      subscribeStories(cb, onError) {
+        const q = query(
+          collection(activeDb, "stories"),
+          where("expiresAtMs", ">", Date.now()),
+          orderBy("expiresAtMs")
+        );
+        return onSnapshot(q, (snap) => {
+          cb(snap.docs.map((d) => Object.assign({ id: d.id }, d.data())));
+        }, onError);
+      },
+      async createStory(story) {
+        if (!activeDb) throw new Error("firestore-not-connected");
+        const storyRef = doc(collection(activeDb, "stories"));
+        await setDoc(storyRef, { ...story, id: storyRef.id });
+      },
+      toggleCommentLike(postId, commentId, uid, communityId) {
         return runTransaction(activeDb, async (tx) => {
-          const snap = await tx.get(ref(postId));
+          const snap = await tx.get(ref(postId, communityId));
           const comments = (snap.data().comments || []).map((c) => {
             if (c.id !== commentId) return c;
             const likes = c.likes || [];
             return { ...c, likes: likes.includes(uid) ? likes.filter((x) => x !== uid) : [...likes, uid] };
           });
-          tx.update(ref(postId), { comments });
+          tx.update(ref(postId, communityId), { comments });
         });
       },
       async connect(appCompat) {
@@ -952,13 +975,17 @@
         }
         return resolveDb(appCompat);
       },
-      subscribePosts(onUpdate, onError) {
+      subscribePosts(onUpdate, onError, communityId = scope) {
         if (!activeDb) return () => {};
-        const q = query(collection(activeDb, ...path()), orderBy("createdAtMs", "desc"));
+        const q = query(collection(activeDb, ...path(communityId)), orderBy("createdAtMs", "desc"));
         return onSnapshot(
           q,
           (snap) => {
-            const docs = snap.docs.map((d) => Object.assign({ id: d.id }, d.data()));
+            const docs = snap.docs.map((d) => Object.assign(
+              { id: d.id },
+              d.data(),
+              communityId ? { communityId } : {}
+            ));
             onUpdate(docs, snap.empty, snap.metadata && snap.metadata.fromCache);
           },
           onError
@@ -966,23 +993,24 @@
       },
       async setPost(post) {
         if (!activeDb) throw new Error("firestore-not-connected");
-        await setDoc(ref(post.id), post);
+        const { communityId, ...data } = post;
+        await setDoc(ref(post.id, communityId), data);
       },
-      async toggleReaction(postId, field, uid, shouldAdd) {
+      async toggleReaction(postId, field, uid, shouldAdd, communityId) {
         if (!activeDb) throw new Error("firestore-not-connected");
-        await updateDoc(ref(postId), {
+        await updateDoc(ref(postId, communityId), {
           [field]: shouldAdd ? arrayUnion(uid) : arrayRemove(uid)
         });
       },
-      async addComment(postId, comment) {
+      async addComment(postId, comment, communityId) {
         if (!activeDb) throw new Error("firestore-not-connected");
-        await updateDoc(ref(postId), {
+        await updateDoc(ref(postId, communityId), {
           comments: arrayUnion(comment)
         });
       },
-      async deletePost(postId) {
+      async deletePost(postId, communityId) {
         if (!activeDb) throw new Error("firestore-not-connected");
-        await deleteDoc(ref(postId));
+        await deleteDoc(ref(postId, communityId));
       }
     };
 
