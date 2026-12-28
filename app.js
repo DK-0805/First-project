@@ -1403,7 +1403,7 @@
       },
       (err) => {
         console.error("[ChatLedger] Could not load stories:", err);
-        showToast("Stories could not be loaded.");
+        showToast("Stories could not be loaded: " + ((err && (err.code || err.message)) || "error"));
       }
     );
   }
@@ -1609,8 +1609,11 @@
   async function toggleFollow(uid, isFollowing) {
     const me = state.currentUser.uid;
     try {
-      await window.CHATLEDGER_FIRESTORE.setFollow(me, uid, !isFollowing);
+      const result = await window.CHATLEDGER_FIRESTORE.setFollow(me, uid, !isFollowing);
       if (state.profileUid === uid) state.followRequested = !isFollowing && Boolean(state.users[uid] && state.users[uid].isPrivate);
+      if (result && result.notificationError) {
+        showToast("Follow updated, but its notification failed: " + result.notificationError);
+      }
     }
     catch (err) { showToast("Could not update follow: " + (err.code || "error")); }
   }
@@ -2420,13 +2423,16 @@
     if (state.dashTab !== "archive") {
       visiblePosts = visiblePosts.filter((post) => !(post.archivedBy || []).includes(post.authorUid));
     }
+    if (state.dashTab === "feed" && !state.community) {
+      visiblePosts = visiblePosts.filter((post) => post.authorUid !== user.uid);
+    }
     if (
       state.dashTab === "feed" &&
       !state.community &&
       state.feedMode === "following"
     ) {
       visiblePosts = visiblePosts.filter(
-        (post) => post.authorUid === user.uid || following.includes(post.authorUid)
+        (post) => following.includes(post.authorUid)
       );
     }
     const q = state.dashSearch.trim().toLowerCase();
@@ -2819,12 +2825,14 @@
       <div class="dash-empty">
         <div style="font-size:32px; margin-bottom:8px;">${state.dashTab === "saved" ? icon("bookmark") : icon("chat")}</div>
         <h3 style="font-size:19px; margin-bottom:6px;">
-          ${state.dashTab === "saved" ? "No saved posts yet" : state.dashTab === "liked" ? "No liked posts yet" : state.dashTab === "archive" ? "Your archive is empty" : state.dashTab === "profile" ? `No ${escapeHtml(state.profileTab)} yet` : (q ? "No matching posts found" : "No posts yet")}
+          ${state.dashTab === "saved" ? "No saved posts yet" : state.dashTab === "liked" ? "No liked posts yet" : state.dashTab === "archive" ? "Your archive is empty" : state.dashTab === "profile" ? `No ${escapeHtml(state.profileTab)} yet` : state.dashTab === "feed" && !state.community && allPosts.some((post) => post.authorUid === user.uid) ? "Your posts are on your profile" : (q ? "No matching posts found" : "No posts yet")}
         </h3>
         <p style="font-size:14px; color:var(--ink-muted); margin-bottom:16px;">
           ${state.dashTab === "saved"
             ? "Tap the Save button on any post in the Home Feed to collect it here."
-            : "Be the first to share a formatted update with emojis!"}
+            : state.dashTab === "feed" && !state.community && allPosts.some((post) => post.authorUid === user.uid)
+              ? "Your Home feed shows other members’ posts. Your posts remain on your profile."
+              : "Be the first to share a formatted update with emojis!"}
         </p>
         ${state.dashTab !== "feed" ? `<button type="button" class="btn btn-primary btn-sm" data-dash-tab="feed">Browse Home Feed →</button>` : ""}
       </div>
@@ -3100,7 +3108,10 @@
     container.querySelectorAll("[data-profile-users]").forEach((el) => el.addEventListener("click", () => openProfileUsers(el.dataset.profileUsers)));
     container.querySelectorAll("[data-follow-suggest]").forEach((el) => el.addEventListener("click", async () => {
       try {
-        await window.CHATLEDGER_FIRESTORE.setFollow(user.uid, el.dataset.followSuggest, true);
+        const result = await window.CHATLEDGER_FIRESTORE.setFollow(user.uid, el.dataset.followSuggest, true);
+        if (result && result.notificationError) {
+          showToast("Follow saved, but its notification failed: " + result.notificationError);
+        }
       } catch (err) {
         showToast("Could not follow this person: " + ((err && err.code) || "error"));
       }

@@ -885,6 +885,15 @@
         read: false
       });
     }
+    async function createFollowNotification(uid, type, text) {
+      try {
+        await createNotification(uid, type, text);
+        return null;
+      } catch (error) {
+        console.error("[ChatLedger] Follow updated, but notification failed:", error);
+        return (error && (error.code || error.message)) || "error";
+      }
+    }
     async function notifyMentions(text, postId) {
       const usernames = new Set(Array.from(text.matchAll(/@([A-Za-z0-9._]{3,24})/g), (match) => match[1].toLowerCase()));
       for (const username of usernames) {
@@ -966,9 +975,15 @@
                 photoURL: actor.data()?.photoURL || "",
                 createdAtMs: Date.now()
               });
-              await createNotification(other, "followRequest", "requested to follow you");
+              return {
+                notificationError: await createFollowNotification(
+                  other,
+                  "followRequest",
+                  "requested to follow you"
+                )
+              };
             }
-            return;
+            return {};
           }
         } else {
           const pending = await getDoc(request);
@@ -981,7 +996,15 @@
         b.set(mine, { following: on ? arrayUnion(other) : arrayRemove(other) }, { merge: true });
         b.set(theirs, { followers: on ? arrayUnion(me) : arrayRemove(me) }, { merge: true });
         await b.commit();
-        if (on) await createNotification(other, "follow", "started following you");
+        return on
+          ? {
+              notificationError: await createFollowNotification(
+                other,
+                "follow",
+                "started following you"
+              )
+            }
+          : {};
       },
       async approveFollowRequest(targetUid, requesterUid) {
         const target = doc(activeDb, "users", targetUid);
