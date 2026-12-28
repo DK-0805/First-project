@@ -6,6 +6,13 @@ service cloud.firestore {
     function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
     function reactionOnly() { return changed().hasOnly(['likes','saves','comments','reposts']); }
     function ownEdit() { return mine() && changed().hasOnly(['content','editedAtMs']); }
+    function ownArchive() {
+      return mine()
+        && changed().hasOnly(['archivedBy'])
+        && request.resource.data.archivedBy is list
+        && request.resource.data.archivedBy.toSet().difference(resource.data.get('archivedBy', []).toSet()).hasOnly([request.auth.uid])
+        && resource.data.get('archivedBy', []).toSet().difference(request.resource.data.archivedBy.toSet()).hasOnly([request.auth.uid]);
+    }
     function validVoteChange(oldOption, newOption) {
       return oldOption.id == newOption.id
         && oldOption.text == newOption.text
@@ -49,8 +56,21 @@ service cloud.firestore {
     match /posts/{postId} {
       allow read: if signedIn();
       allow create: if signedIn() && request.resource.data.authorUid == request.auth.uid;
-      allow update: if signedIn() && (reactionOnly() || ownEdit() || pollVoteOnly());
+      allow update: if signedIn() && (reactionOnly() || ownEdit() || ownArchive() || pollVoteOnly());
       allow delete: if signedIn() && mine();
+    }
+
+    match /stories/{storyId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.authorUid == request.auth.uid
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 280
+        && request.resource.data.createdAtMs is int
+        && request.resource.data.expiresAtMs == request.resource.data.createdAtMs + 86400000;
+      allow update: if false;
+      allow delete: if signedIn() && resource.data.authorUid == request.auth.uid;
     }
 
     match /users/{uid} {
@@ -63,6 +83,42 @@ service cloud.firestore {
       allow update: if signedIn() && changed().hasOnly(['followers'])
         && request.resource.data.followers.toSet().difference(resource.data.get('followers', []).toSet()).hasOnly([request.auth.uid])
         && resource.data.get('followers', []).toSet().difference(request.resource.data.followers.toSet()).hasOnly([request.auth.uid]);
+      allow update: if signedIn()
+        && changed().hasOnly(['following'])
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid)/followRequests/$(uid))
+        && request.resource.data.following is list
+        && request.resource.data.following.toSet().difference(resource.data.get('following', []).toSet()).hasOnly([request.auth.uid]);
+
+      match /followRequests/{requesterUid} {
+        allow read: if signedIn()
+          && (request.auth.uid == uid || request.auth.uid == requesterUid);
+        allow create: if signedIn()
+          && request.auth.uid == requesterUid
+          && get(/databases/$(database)/documents/users/$(uid)).data.get('isPrivate', false) == true
+          && request.resource.data.keys().hasOnly(['displayName', 'photoURL', 'createdAtMs'])
+          && request.resource.data.createdAtMs is int;
+        allow delete: if signedIn()
+          && (request.auth.uid == uid || request.auth.uid == requesterUid);
+        allow update: if false;
+      }
+
+      match /notifications/{notificationId} {
+        allow read, delete: if signedIn() && request.auth.uid == uid;
+        allow create: if signedIn()
+          && request.auth.uid != uid
+          && request.resource.data.actorUid == request.auth.uid
+          && request.resource.data.keys().hasOnly([
+            'actorUid', 'actorName', 'actorPhoto', 'type', 'text',
+            'postId', 'createdAtMs', 'read'
+          ])
+          && request.resource.data.type in ['follow', 'followRequest', 'like', 'reply', 'repost', 'mention']
+          && request.resource.data.createdAtMs is int
+          && request.resource.data.read == false;
+        allow update: if signedIn()
+          && request.auth.uid == uid
+          && changed().hasOnly(['read'])
+          && request.resource.data.read is bool;
+      }
     }
 
     match /communities/{id} {
@@ -79,7 +135,7 @@ service cloud.firestore {
         }
         allow read: if member();
         allow create: if member() && request.resource.data.authorUid == request.auth.uid;
-        allow update: if member() && (reactionOnly() || ownEdit() || pollVoteOnly());
+        allow update: if member() && (reactionOnly() || ownEdit() || ownArchive() || pollVoteOnly());
         allow delete: if member() && mine();
       }
     }

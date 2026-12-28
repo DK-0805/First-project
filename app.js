@@ -58,6 +58,10 @@
     composerPollQuestion: "",
     composerPollOptions: ["", ""],
     profileTab: "posts",
+    activityTab: "requests",
+    notifications: [],
+    followRequests: [],
+    followRequested: false,
     showProfileEditor: false,
     people: [],
     animatedPostId: null,
@@ -1040,6 +1044,9 @@
   const postsUnsubscribe = new Map();
   const postCollections = new Map();
   let storiesUnsubscribe = null;
+  let notificationsUnsubscribe = null;
+  let followRequestsUnsubscribe = null;
+  let profileFollowRequestUnsubscribe = null;
   let storyExpiryTimer = null;
 
   const EMOJI_CATEGORIES = {
@@ -1099,6 +1106,26 @@
             }
           } else {
             stopPostSubscriptions();
+            if (notificationsUnsubscribe) {
+              notificationsUnsubscribe();
+              notificationsUnsubscribe = null;
+            }
+            if (followRequestsUnsubscribe) {
+              followRequestsUnsubscribe();
+              followRequestsUnsubscribe = null;
+            }
+            if (profileFollowRequestUnsubscribe) {
+              profileFollowRequestUnsubscribe();
+              profileFollowRequestUnsubscribe = null;
+            }
+            if (state.peopleUnsubscribe) {
+              state.peopleUnsubscribe();
+              state.peopleUnsubscribe = null;
+            }
+            startUserSync._uid = null;
+            state.notifications = [];
+            state.followRequests = [];
+            state.followRequested = false;
             if (storiesUnsubscribe) {
               storiesUnsubscribe();
               storiesUnsubscribe = null;
@@ -1303,6 +1330,26 @@
           state.peopleErrorShown = true;
         });
       }
+      if (!notificationsUnsubscribe && bridge.subscribeNotifications) {
+        notificationsUnsubscribe = bridge.subscribeNotifications(
+          state.currentUser.uid,
+          (items) => {
+            state.notifications = items;
+            if (state.activeView === "dashboard") renderDashboard();
+          },
+          (err) => console.error("[ChatLedger] Could not load activity:", err)
+        );
+      }
+      if (!followRequestsUnsubscribe && bridge.subscribeFollowRequests) {
+        followRequestsUnsubscribe = bridge.subscribeFollowRequests(
+          state.currentUser.uid,
+          (items) => {
+            state.followRequests = items;
+            if (state.activeView === "dashboard") renderDashboard();
+          },
+          (err) => console.error("[ChatLedger] Could not load follow requests:", err)
+        );
+      }
     } catch (err) {
       state.postsMode = "local";
       if (state.activeView === "dashboard") renderDashboard();
@@ -1336,6 +1383,20 @@
     closeOverlay();
     if (state.community) openCommunity(null);
     state.profileUid = uid === state.currentUser.uid ? null : uid;
+    state.followRequested = false;
+    if (profileFollowRequestUnsubscribe) profileFollowRequestUnsubscribe();
+    profileFollowRequestUnsubscribe = null;
+    if (uid !== state.currentUser.uid && window.CHATLEDGER_FIRESTORE.watchFollowRequest) {
+      profileFollowRequestUnsubscribe = window.CHATLEDGER_FIRESTORE.watchFollowRequest(
+        uid,
+        state.currentUser.uid,
+        (requested) => {
+          state.followRequested = requested;
+          if (state.activeView === "dashboard") renderDashboard();
+        },
+        (err) => console.error("[ChatLedger] Could not check follow request:", err)
+      );
+    }
     state.dashTab = "profile";
     state.editing = null;
     watchUserDoc(uid);
@@ -1343,7 +1404,10 @@
   }
   async function toggleFollow(uid, isFollowing) {
     const me = state.currentUser.uid;
-    try { await window.CHATLEDGER_FIRESTORE.setFollow(me, uid, !isFollowing); }
+    try {
+      await window.CHATLEDGER_FIRESTORE.setFollow(me, uid, !isFollowing);
+      if (state.profileUid === uid) state.followRequested = !isFollowing && Boolean(state.users[uid] && state.users[uid].isPrivate);
+    }
     catch (err) { showToast("Could not update follow: " + (err.code || "error")); }
   }
   async function saveEdit(postId, communityId) {
@@ -2055,6 +2119,8 @@
 
   const ICONS = {
     home: '<path d="M3 11l9-8 9 8M5 10v10h14V10"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.9l.1.1-1.6 1.6-.1-.1a1.7 1.7 0 00-1.9-.3 1.7 1.7 0 00-1 1.5v.3h-2.3v-.3a1.7 1.7 0 00-1-1.5 1.7 1.7 0 00-1.9.3l-.1.1-1.6-1.6.1-.1a1.7 1.7 0 00.3-1.9 1.7 1.7 0 00-1.5-1H5v-2.3h.3a1.7 1.7 0 001.5-1 1.7 1.7 0 00-.3-1.9l-.1-.1L8 7.1l.1.1a1.7 1.7 0 001.9.3 1.7 1.7 0 001-1.5v-.3h2.3V6a1.7 1.7 0 001 1.5 1.7 1.7 0 001.9-.3l.1-.1 1.6 1.6-.1.1a1.7 1.7 0 00-.3 1.9 1.7 1.7 0 001.5 1h.3V14h-.3a1.7 1.7 0 00-1.5 1z"/>',
     bookmark: '<path d="M6 3h12v18l-6-4-6 4z"/>',
     edit: '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>',
     users: '<circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6M16 4a4 4 0 010 8M18 15c3 1 4 3 4 6"/>',
@@ -2099,7 +2165,15 @@
     }
 
     const allPosts = [...state.posts].sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
-    const savedPosts = allPosts.filter((p) => (p.saves || []).includes(user.uid));
+    const savedPosts = allPosts.filter((p) =>
+      (p.saves || []).includes(user.uid) && !(p.archivedBy || []).includes(p.authorUid)
+    );
+    const likedPosts = allPosts.filter((p) =>
+      (p.likes || []).includes(user.uid) && !(p.archivedBy || []).includes(p.authorUid)
+    );
+    const archivedPosts = allPosts.filter((p) =>
+      (p.archivedBy || []).includes(user.uid) && p.authorUid === user.uid
+    );
     const myPosts = allPosts.filter((p) => p.authorUid === user.uid);
     const totalLikesReceived = myPosts.reduce((sum, p) => sum + ((p.likes || []).length), 0);
 
@@ -2117,17 +2191,26 @@
     const followers = pu.followers || [];
     const following = pu.following || [];
     const iFollow = followers.includes(user.uid);
-    const profilePosts = allPosts.filter((p) => p.authorUid === profileUid);
+    const profilePosts = allPosts.filter((p) =>
+      p.authorUid === profileUid && !(p.archivedBy || []).includes(profileUid)
+    );
     const profileReplies = allPosts.filter((p) => (p.comments || []).some((comment) => comment.authorUid === profileUid));
     const profileReposts = allPosts.filter((p) => (p.reposts || []).includes(profileUid));
     const isProfileReplyView = state.dashTab === "profile" && state.profileTab === "replies";
     let visiblePosts = state.dashTab === "saved" ? savedPosts
+      : state.dashTab === "liked" ? likedPosts
+        : state.dashTab === "archive" ? archivedPosts
+          : state.dashTab === "activity" && state.activityTab === "reposts"
+            ? allPosts.filter((post) => (post.reposts || []).includes(user.uid))
       : state.dashTab === "profile" ? (
         state.profileTab === "media" ? profilePosts.filter((p) => (p.media || []).length)
           : state.profileTab === "reposts" ? profileReposts
             : state.profileTab === "replies" ? profileReplies : profilePosts
       )
         : allPosts;
+    if (state.dashTab !== "archive") {
+      visiblePosts = visiblePosts.filter((post) => !(post.archivedBy || []).includes(post.authorUid));
+    }
     if (
       state.dashTab === "feed" &&
       !state.community &&
@@ -2195,6 +2278,10 @@
     const tabTitles = {
       feed: { title: "Home Feed", desc: "Share formatted threads, emojis, and playbooks with everyone." },
       saved: { title: "Saved", desc: "Posts from other members and yourself that you bookmarked." },
+      liked: { title: "Liked", desc: "Threads you have liked." },
+      archive: { title: "Archive", desc: "Threads hidden from your profile." },
+      activity: { title: "Activity", desc: "Requests, mentions, people, and reposts." },
+      settings: { title: "Settings", desc: "Manage your account and preferences." },
       profile: { title: isOwnProfile ? "My Profile" : profName, desc: isOwnProfile ? "Your details and everything you have posted." : "Posts shared by this member." }
     };
     const meta = state.dashTab === "communities" ? { title: "Communities", desc: "Create or join a community." }
@@ -2236,6 +2323,72 @@
             <button type="button" class="btn btn-secondary btn-sm" data-follow-suggest="${escapeHtml(person.uid)}" style="margin-top:7px;">Follow</button>
           </div>`).join("")}
         </div>
+      </section>` : "";
+    const activityTabs = ["requests", "suggestions", "notifications", "mentions", "following", "reposts"];
+    const activityContent = state.activityTab === "requests"
+      ? (state.followRequests.length
+        ? state.followRequests.map((request) => `<div class="activity-row">
+            <button type="button" class="activity-person" data-open-profile="${escapeHtml(request.uid)}">
+              <span class="user-avatar">${renderAvatar(request.displayName || "Member", request.photoURL || "")}</span>
+              <span><strong>${escapeHtml(request.displayName || "Member")}</strong><small>Requested to follow you</small></span>
+            </button>
+            <span class="activity-actions">
+              <button type="button" class="btn btn-secondary btn-sm" data-reject-request="${escapeHtml(request.uid)}">Decline</button>
+              <button type="button" class="btn btn-primary btn-sm" data-approve-request="${escapeHtml(request.uid)}">Accept</button>
+            </span>
+          </div>`).join("")
+        : `<div class="dash-empty"><h3>No follow requests</h3><p>Requests from private accounts will appear here.</p></div>`)
+      : state.activityTab === "suggestions"
+        ? (suggestionsHtml.length
+          ? suggestionsHtml.map((person) => `<div class="activity-row">
+              <button type="button" class="activity-person" data-open-profile="${escapeHtml(person.uid)}">
+                <span class="user-avatar">${renderAvatar(person.displayName || "Member", person.photoURL || "")}</span>
+                <span><strong>${escapeHtml(person.displayName || "Member")}</strong><small>${person.username ? `@${escapeHtml(person.username)}` : "Suggested for you"}</small></span>
+              </button>
+              <button type="button" class="btn btn-secondary btn-sm" data-follow-suggest="${escapeHtml(person.uid)}">Follow</button>
+            </div>`).join("")
+          : `<div class="dash-empty"><h3>No suggestions yet</h3><p>New people to follow will appear here.</p></div>`)
+        : state.activityTab === "notifications"
+          ? (state.notifications.map((item) => `<button type="button" class="activity-row activity-person ${item.read ? "" : "unread"}" data-notification-actor="${escapeHtml(item.actorUid || "")}" data-notification-id="${escapeHtml(item.id || "")}">
+              <span class="user-avatar">${renderAvatar(item.actorName || "Member", item.actorPhoto || "")}</span>
+              <span><strong>${escapeHtml(item.actorName || "Member")}</strong><small>${escapeHtml(item.text || "interacted with you")}</small></span>
+            </button>`).join("") || `<div class="dash-empty"><h3>No notifications yet</h3><p>Your activity will appear here.</p></div>`)
+        : state.activityTab === "following"
+          ? (state.people.filter((person) => following.includes(person.uid)).map((person) => `<button type="button" class="activity-row activity-person" data-open-profile="${escapeHtml(person.uid)}">
+              <span class="user-avatar">${renderAvatar(person.displayName || "Member", person.photoURL || "")}</span>
+              <span><strong>${escapeHtml(person.displayName || "Member")}</strong><small>${person.username ? `@${escapeHtml(person.username)}` : "You follow this person"}</small></span>
+            </button>`).join("") || `<div class="dash-empty"><h3>Not following anyone</h3><p>People you follow will appear here.</p></div>`)
+          : state.activityTab === "reposts"
+            ? (visiblePosts.map((post) => `<div class="activity-repost"><small>${escapeHtml(post.authorName || "Member")}’s thread · Reposted</small><p>${formatPostHtml(post.content || "")}</p></div>`).join("") || `<div class="dash-empty"><h3>No reposts yet</h3><p>Your reposts will appear here.</p></div>`)
+            : (() => {
+                const mentions = state.notifications.filter((item) => item.type === "mention");
+                return mentions.map((item) => `<button type="button" class="activity-row activity-person ${item.read ? "" : "unread"}" data-notification-actor="${escapeHtml(item.actorUid || "")}" data-notification-id="${escapeHtml(item.id || "")}">
+                  <span class="user-avatar">${renderAvatar(item.actorName || "Member", item.actorPhoto || "")}</span>
+                  <span><strong>${escapeHtml(item.actorName || "Member")}</strong><small>${escapeHtml(item.text || "mentioned you")}</small></span>
+                </button>`).join("") || `<div class="dash-empty"><h3>No mentions yet</h3><p>When someone mentions you, it will appear here.</p></div>`;
+              })();
+    const activityHtml = state.dashTab === "activity" ? `
+      <section class="activity-panel">
+        <div class="activity-tabs" role="tablist">
+          ${activityTabs.map((tab) => `<button type="button" class="${state.activityTab === tab ? "active" : ""}" data-activity-tab="${tab}">${tab === "requests" && state.followRequests.length ? `Requests · ${state.followRequests.length}` : tab.charAt(0).toUpperCase() + tab.slice(1)}</button>`).join("")}
+        </div>
+        <div class="activity-list">${activityContent}</div>
+      </section>` : "";
+    const settingsHtml = state.dashTab === "settings" ? `
+      <section class="profile-settings">
+        <h3>Account</h3>
+        <button type="button" data-settings-action="following">${icon("users")} Follow and invite <span>People you follow and suggestions</span></button>
+        <button type="button" data-settings-action="saved">${icon("bookmark")} Saved <span>${savedPosts.length} threads</span></button>
+        <button type="button" data-settings-action="liked">${icon("heart")} Likes <span>${likedPosts.length} threads</span></button>
+        <button type="button" data-settings-action="archive">${icon("edit")} Archive <span>${archivedPosts.length} threads</span></button>
+        <h3>Privacy</h3>
+        <label><span><strong>Require follow approval</strong><small>New follows wait for your approval</small></span><input type="checkbox" data-private-toggle ${pu.isPrivate ? "checked" : ""}></label>
+        <label><span><strong>Profile status</strong><small>Shown on your profile</small></span><input type="text" maxlength="80" id="profileStatusInput" value="${escapeHtml(pu.profileStatus || "")}" placeholder="Set a short status"></label>
+        <button type="button" class="btn btn-secondary btn-sm" id="saveProfileStatus">Save status</button>
+        <h3>Appearance</h3>
+        <label><span><strong>Dark mode</strong><small>Use a darker appearance</small></span><input type="checkbox" data-theme-toggle ${document.documentElement.getAttribute("data-theme") === "dark" ? "checked" : ""}></label>
+        <h3>Notifications</h3>
+        ${[["follow", "New followers"], ["followRequest", "Follow requests"], ["like", "Likes"], ["reply", "Replies"], ["mention", "Mentions"], ["repost", "Reposts"]].map(([key, title]) => `<label><span><strong>${title}</strong></span><input type="checkbox" data-notification-pref="${key}" ${(pu.notificationPreferences || {})[key] === false ? "" : "checked"}></label>`).join("")}
       </section>` : "";
 
     const storiesByAuthor = new Map();
@@ -2349,7 +2502,7 @@
       <div class="dash-empty">
         <div style="font-size:32px; margin-bottom:8px;">${state.dashTab === "saved" ? icon("bookmark") : icon("chat")}</div>
         <h3 style="font-size:19px; margin-bottom:6px;">
-          ${state.dashTab === "saved" ? "No saved posts yet" : state.dashTab === "profile" ? `No ${escapeHtml(state.profileTab)} yet` : (q ? "No matching posts found" : "No posts yet")}
+          ${state.dashTab === "saved" ? "No saved posts yet" : state.dashTab === "liked" ? "No liked posts yet" : state.dashTab === "archive" ? "Your archive is empty" : state.dashTab === "profile" ? `No ${escapeHtml(state.profileTab)} yet` : (q ? "No matching posts found" : "No posts yet")}
         </h3>
         <p style="font-size:14px; color:var(--ink-muted); margin-bottom:16px;">
           ${state.dashTab === "saved"
@@ -2392,7 +2545,7 @@
                 <span class="post-time">· ${formatRelativeTime(post.createdAtMs)}${post.editedAtMs ? " · edited" : ""}</span>
                 ${state.dashTab === "saved" && !isMine ? `<span class="thread-pill" style="margin-top:0;">Saved from ${escapeHtml(post.authorName || "Member")}</span>` : ""}
               </div>
-              ${isMine ? `<button type="button" class="btn btn-ghost btn-sm" data-edit-post="${escapeHtml(post.id)}" style="padding:4px 8px; font-size:12px;">Edit</button><button type="button" class="btn btn-ghost btn-sm" data-delete-post="${escapeHtml(post.id)}" style="padding:4px 8px; font-size:12px; color:var(--rose-600);">Delete</button>` : ""}
+              ${isMine ? `<button type="button" class="btn btn-ghost btn-sm" data-edit-post="${escapeHtml(post.id)}" style="padding:4px 8px; font-size:12px;">Edit</button><button type="button" class="btn btn-ghost btn-sm" data-archive-post="${escapeHtml(post.id)}" style="padding:4px 8px; font-size:12px;">${(post.archivedBy || []).includes(user.uid) ? "Restore" : "Archive"}</button><button type="button" class="btn btn-ghost btn-sm" data-delete-post="${escapeHtml(post.id)}" style="padding:4px 8px; font-size:12px; color:var(--rose-600);">Delete</button>` : ""}
             </div>
 
             ${editing ? `<textarea class="edit-box" id="editBox" maxlength="600">${escapeHtml(state.editing.text)}</textarea>
@@ -2452,17 +2605,17 @@
         <div class="dash-layout">
           <!-- Left Threads Navigation Rail -->
           <aside class="dash-sidebar" aria-label="Dashboard Navigation">
-            <button type="button" class="dash-nav-btn ${state.dashTab === "feed" ? "active" : ""}" data-dash-tab="feed">
-              <span class="dash-nav-left"><span>${icon("home")}</span><span>Home Feed</span></span>
-              <span class="dash-badge">${allPosts.length}</span>
+            <button type="button" class="dash-nav-btn ${state.dashTab === "feed" ? "active" : ""}" data-dash-tab="feed" title="Home" aria-label="Home">
+              <span class="dash-nav-left">${icon("home")}</span>
             </button>
-            <button type="button" class="dash-nav-btn ${state.dashTab === "saved" ? "active" : ""}" data-dash-tab="saved">
-              <span class="dash-nav-left"><span>${icon("bookmark")}</span><span>Saved</span></span>
-              <span class="dash-badge">${savedPosts.length}</span>
+            <button type="button" class="dash-nav-btn ${state.dashTab === "communities" || state.community ? "active" : ""}" data-dash-tab="communities" title="Communities" aria-label="Communities"><span class="dash-nav-left">${icon("users")}</span></button>
+            <button type="button" class="dash-nav-btn" data-compose-nav title="Post" aria-label="Post"><span class="dash-nav-left">${icon("plus")}</span></button>
+            <button type="button" class="dash-nav-btn ${state.dashTab === "activity" ? "active" : ""}" data-dash-tab="activity" title="Activity" aria-label="Activity">
+              <span class="dash-nav-left">${icon("heart")}</span>
+              ${state.notifications.some((item) => !item.read) || state.followRequests.length ? '<span class="dash-nav-dot" aria-label="Unread activity"></span>' : ""}
             </button>
-            <button type="button" class="dash-nav-btn ${state.dashTab === "communities" || state.community ? "active" : ""}" data-dash-tab="communities"><span class="dash-nav-left">${icon("users")}<span>Communities</span></span></button>
-            <button type="button" class="dash-nav-btn ${state.dashTab === "profile" ? "active" : ""}" data-dash-tab="profile">
-              <span class="dash-nav-left"><span>${icon("user")}</span><span>Profile</span></span>
+            <button type="button" class="dash-nav-btn ${state.dashTab === "profile" ? "active" : ""}" data-dash-tab="profile" title="Profile" aria-label="Profile">
+              <span class="dash-nav-left">${icon("user")}</span>
             </button>
             <hr style="border:none; border-top:1px solid var(--border-light); margin:6px 0;" />
             <button type="button" class="btn btn-signout btn-sm" id="dashSidebarSignOutBtn" style="justify-content:flex-start;">Sign out</button>
@@ -2478,7 +2631,7 @@
               ${state.community ? `<button type="button" class="btn btn-secondary btn-sm" data-members="${escapeHtml(state.community.id)}">${icon("users")} ${((state.communities || []).find((x) => x.id === state.community.id) || state.community).members.length} members</button>` : ""}
             </div>
 
-            ${state.dashTab !== "profile" && state.dashTab !== "communities" ? `
+            ${state.dashTab !== "profile" && state.dashTab !== "communities" && state.dashTab !== "activity" && state.dashTab !== "settings" ? `
               <div class="dash-search-bar">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="color:var(--ink-muted);"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
                 <input id="dashSearchInput" class="dash-search-input" type="text" value="${escapeHtml(state.dashSearch)}" placeholder="${state.searchMode === "people" ? "Search people by name or username..." : "Search posts, tags, or authors..."}" />
@@ -2496,16 +2649,6 @@
               </div>
             ` : ""}
 
-            ${state.dashTab === "feed" && !state.community ? `<div class="welcome">
-              <strong>Welcome, ${escapeHtml(user.displayName || "Member")}</strong>
-              <p>Share something, reply to others, or find a community.</p>
-              <div class="welcome-stats">
-                <span><b>${myPosts.length}</b>Your posts</span>
-                <span><b>${totalLikesReceived}</b>Likes received</span>
-                <span><b>${(state.communities || []).filter((c) => c.members.includes(user.uid)).length}</b>Communities joined</span>
-              </div>
-              <details><summary>Community guidelines</summary>Be respectful, stay on topic and protect other people's privacy.</details>
-            </div>` : ""}
             ${storiesHtml}
             ${suggestedPeopleHtml}
             ${composerHtml}
@@ -2516,11 +2659,12 @@
                 <strong style="font-size:20px; display:block;">${escapeHtml(profName)}</strong>
                 ${profUsername ? `<span style="font-size:13px;color:var(--ink-muted);">@${escapeHtml(profUsername)}</span>` : ""}
                 ${profBio ? `<p style="margin:7px 0;color:var(--ink-secondary);">${escapeHtml(profBio)}</p>` : ""}
+                ${pu.profileStatus ? `<p class="profile-status">${escapeHtml(pu.profileStatus)}</p>` : ""}
                 ${profWebsite || profLocation ? `<div style="font-size:12px;color:var(--ink-muted);">${profLocation ? `${escapeHtml(profLocation)} ` : ""}${profWebsite ? `<a href="${escapeHtml(profWebsite)}" target="_blank" rel="noopener noreferrer">${escapeHtml(profWebsite)}</a>` : ""}</div>` : ""}
                 <div class="prof-stats"><div><b>${profilePosts.length}</b><span>Posts</span></div><button type="button" class="profile-stat-button" data-profile-users="followers"><b>${followers.length}</b><span>Followers</span></button><button type="button" class="profile-stat-button" data-profile-users="following"><b>${following.length}</b><span>Following</span></button><div><b>${profileReplies.reduce((sum, post) => sum + post.comments.filter((comment) => comment.authorUid === profileUid).length, 0)}</b><span>Replies</span></div>${isOwnProfile ? `<div><b>${totalLikesReceived}</b><span>Likes received</span></div>` : ""}</div>
               </div>
-              ${isOwnProfile ? `<button type="button" class="btn btn-secondary btn-sm" id="editProfileBtn">Edit profile</button>` : `<button type="button" class="btn ${iFollow ? "btn-secondary" : "btn-primary"} btn-sm" data-follow="${escapeHtml(profileUid)}">${iFollow ? "Unfollow" : "Follow"}</button>`}
-            </div><div class="profile-tabs">${["posts", "replies", "media", "reposts"].map((tab) => `<button type="button" class="profile-tab ${state.profileTab === tab ? "active" : ""}" data-profile-tab="${tab}">${tab.charAt(0).toUpperCase() + tab.slice(1)}</button>`).join("")}</div>` : ""}${feedBodyHtml}</div>
+              ${isOwnProfile ? `<button type="button" class="btn btn-secondary btn-sm" id="editProfileBtn">Edit profile</button><button type="button" class="btn btn-secondary btn-sm" data-dash-tab="saved">${icon("bookmark")} Saved</button><button type="button" class="btn btn-secondary btn-sm" data-dash-tab="settings" title="Settings" aria-label="Settings">${icon("settings")}</button>` : `<button type="button" class="btn ${iFollow ? "btn-secondary" : "btn-primary"} btn-sm" data-follow="${escapeHtml(profileUid)}">${iFollow ? "Unfollow" : state.followRequested ? "Requested" : "Follow"}</button>`}
+            </div><div class="profile-tabs">${["posts", "replies", "media", "reposts"].map((tab) => `<button type="button" class="profile-tab ${state.profileTab === tab ? "active" : ""}" data-profile-tab="${tab}">${tab.charAt(0).toUpperCase() + tab.slice(1)}</button>`).join("")}</div>` : ""}${activityHtml || settingsHtml || feedBodyHtml}</div>
           </div>
 
           <!-- Right Community Insights Rail -->
@@ -2561,7 +2705,7 @@
 
     container.querySelectorAll("[data-open-profile]").forEach((el) => el.addEventListener("click", () => openProfile(el.dataset.openProfile)));
     container.querySelectorAll("[data-members]").forEach((el) => el.addEventListener("click", () => openMembers(el.dataset.members)));
-    container.querySelectorAll("[data-follow]").forEach((el) => el.addEventListener("click", () => toggleFollow(el.dataset.follow, iFollow)));
+    container.querySelectorAll("[data-follow]").forEach((el) => el.addEventListener("click", () => toggleFollow(el.dataset.follow, iFollow || state.followRequested)));
     container.querySelectorAll("[data-profile-users]").forEach((el) => el.addEventListener("click", () => openProfileUsers(el.dataset.profileUsers)));
     container.querySelectorAll("[data-follow-suggest]").forEach((el) => el.addEventListener("click", async () => {
       try {
@@ -2570,6 +2714,73 @@
         showToast("Could not follow this person: " + ((err && err.code) || "error"));
       }
     }));
+    container.querySelectorAll("[data-activity-tab]").forEach((el) => el.addEventListener("click", () => {
+      state.activityTab = el.dataset.activityTab;
+      renderDashboard();
+    }));
+    container.querySelectorAll("[data-approve-request]").forEach((el) => el.addEventListener("click", async () => {
+      try {
+        await window.CHATLEDGER_FIRESTORE.approveFollowRequest(user.uid, el.dataset.approveRequest);
+      } catch (err) {
+        showToast("Could not approve this request: " + ((err && err.code) || "error"));
+      }
+    }));
+    container.querySelectorAll("[data-reject-request]").forEach((el) => el.addEventListener("click", async () => {
+      try {
+        await window.CHATLEDGER_FIRESTORE.rejectFollowRequest(user.uid, el.dataset.rejectRequest);
+      } catch (err) {
+        showToast("Could not decline this request: " + ((err && err.code) || "error"));
+      }
+    }));
+    container.querySelectorAll("[data-notification-actor]").forEach((el) => el.addEventListener("click", () => {
+      const id = el.dataset.notificationId;
+      if (id) window.CHATLEDGER_FIRESTORE.markNotificationRead(user.uid, id).catch((err) => console.error("[ChatLedger] Could not mark notification read:", err));
+      openProfile(el.dataset.notificationActor);
+    }));
+    container.querySelectorAll("[data-settings-action]").forEach((el) => el.addEventListener("click", () => {
+      const action = el.dataset.settingsAction;
+      if (action === "following") {
+        state.dashTab = "activity";
+        state.activityTab = "following";
+      } else {
+        state.dashTab = action;
+      }
+      renderDashboard();
+    }));
+    const privateToggle = container.querySelector("[data-private-toggle]");
+    if (privateToggle) privateToggle.addEventListener("change", async () => {
+      try {
+        await window.CHATLEDGER_FIRESTORE.setPrivateAccount(user.uid, privateToggle.checked);
+      } catch (err) {
+        showToast("Could not update privacy settings: " + ((err && err.code) || "error"));
+      }
+    });
+    const themeToggle = container.querySelector("[data-theme-toggle]");
+    if (themeToggle) themeToggle.addEventListener("change", () => {
+      const next = themeToggle.checked ? "dark" : "light";
+      applyTheme(next);
+      try { localStorage.setItem("chatledger-theme", next); } catch (err) { console.warn("[ChatLedger] Could not save theme preference:", err); }
+      renderDashboard();
+    });
+    container.querySelectorAll("[data-notification-pref]").forEach((el) => el.addEventListener("change", async () => {
+      try {
+        await window.CHATLEDGER_FIRESTORE.setNotificationPreference(user.uid, el.dataset.notificationPref, el.checked);
+      } catch (err) {
+        showToast("Could not update notification preferences: " + ((err && err.code) || "error"));
+      }
+    }));
+    const statusButton = document.getElementById("saveProfileStatus");
+    if (statusButton) statusButton.addEventListener("click", async () => {
+      try {
+        await window.CHATLEDGER_FIRESTORE.setProfileStatus(
+          user.uid,
+          (document.getElementById("profileStatusInput").value || "").trim()
+        );
+        showToast("Profile status updated.");
+      } catch (err) {
+        showToast("Could not save your status: " + ((err && err.code) || "error"));
+      }
+    });
     container.querySelectorAll("[data-profile-tab]").forEach((el) => el.addEventListener("click", () => {
       state.profileTab = el.dataset.profileTab;
       renderDashboard();
@@ -2698,6 +2909,12 @@
         renderDashboard();
       });
     });
+    container.querySelectorAll("[data-compose-nav]").forEach((btn) => btn.addEventListener("click", () => {
+      state.dashTab = "feed";
+      if (state.community) openCommunity(null);
+      renderDashboard();
+      window.setTimeout(() => document.getElementById("postComposerInput")?.focus(), 0);
+    }));
 
     const sideOutBtn = document.getElementById("dashSidebarSignOutBtn");
     if (sideOutBtn) sideOutBtn.addEventListener("click", handleSignOut);
@@ -2934,6 +3151,29 @@
         postCommunityId(btn.dataset.deletePost, btn)
       ));
     });
+    container.querySelectorAll("[data-archive-post]").forEach((btn) => btn.addEventListener("click", async () => {
+      const post = state.posts.find((item) =>
+        item.id === btn.dataset.archivePost &&
+        (item.communityId || null) === postCommunityId(btn.dataset.archivePost, btn)
+      );
+      if (!post) return;
+      const archived = (post.archivedBy || []).includes(user.uid);
+      try {
+        await window.CHATLEDGER_FIRESTORE.toggleArchive(
+          post.id,
+          user.uid,
+          !archived,
+          post.communityId || null
+        );
+        post.archivedBy = archived
+          ? (post.archivedBy || []).filter((uid) => uid !== user.uid)
+          : [...(post.archivedBy || []), user.uid];
+        renderDashboard();
+        showToast(archived ? "Thread restored from archive." : "Thread archived.");
+      } catch (err) {
+        showToast("Could not update archive: " + ((err && err.code) || "error"));
+      }
+    }));
     container.querySelectorAll("[data-comment-form]").forEach((form) => {
       form.addEventListener("submit", (e) => {
         e.preventDefault();
@@ -3432,6 +3672,10 @@
     const el = document.getElementById(id);
     if (el) el.addEventListener("click", () => navigateToDashboard("feed"));
   });
+  const communitiesButton = document.getElementById("headerCommunitiesBtn");
+  if (communitiesButton) {
+    communitiesButton.addEventListener("click", () => navigateToDashboard("communities"));
+  }
 
   ["headerUserChip", "mobileUserChip", "heroViewAccountBtn"].forEach((id) => {
     const el = document.getElementById(id);

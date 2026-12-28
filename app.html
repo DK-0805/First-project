@@ -95,7 +95,6 @@
           </svg>
         </span>
         <span class="brand-wordmark">Chat<em>Ledger</em></span>
-        <span class="brand-tag">Community</span>
       </a>
 
       <nav class="nav-links" aria-label="Primary Navigation">
@@ -113,13 +112,11 @@
           <span class="cmd-k-label">Search</span>
           <span class="kbd">Ctrl K</span>
         </button>
-        <button type="button" class="theme-toggle-btn" id="themeToggleBtn" aria-label="Toggle dark mode" title="Toggle light/dark mode">
-          <svg id="themeIconSun" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="display:none;">
-            <circle cx="12" cy="12" r="4"></circle>
-            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
-          </svg>
-          <svg id="themeIconMoon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path>
+        <button type="button" class="theme-toggle-btn" id="headerCommunitiesBtn" aria-label="Communities" title="Communities">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2"/>
+            <circle cx="9" cy="7" r="4"/>
+            <path d="M20 8v6M23 11h-6"/>
           </svg>
         </button>
         <button type="button" class="btn btn-ghost btn-sm header-signin" id="headerSignInBtn" data-open-auth="login">Sign in</button>
@@ -830,12 +827,13 @@
 
     let activeDb = null;
     let activeStorage = null;
+    let activeAuth = null;
 
     async function resolveDb(appCompat) {
       if (activeDb) return activeDb;
       // The app must come from the same SDK build as getFirestore.
       const app = initializeApp(appCompat.options);
-      getAuth(app); // picks up the signed-in Google user
+      activeAuth = getAuth(app);
       activeStorage = getStorage(app);
       for (const dbId of ["default", "(default)"]) {
         let candidate = null;
@@ -866,6 +864,32 @@
       ...(communityId === undefined ? path() : path(communityId)),
       id
     );
+    async function createNotification(uid, type, text, postId) {
+      if (!uid || uid === activeAuth?.currentUser?.uid) return;
+      const actor = activeAuth?.currentUser;
+      if (!actor) return;
+      const actorProfile = await getDoc(doc(activeDb, "users", actor.uid));
+      const recipientProfile = await getDoc(doc(activeDb, "users", uid));
+      const preferences = recipientProfile.data()?.notificationPreferences || {};
+      if (preferences[type] === false) return;
+      await setDoc(doc(collection(activeDb, "users", uid, "notifications")), {
+        actorUid: actor.uid,
+        actorName: actorProfile.data()?.displayName || actor.displayName || "Member",
+        actorPhoto: actorProfile.data()?.photoURL || actor.photoURL || "",
+        type,
+        text,
+        ...(postId ? { postId } : {}),
+        createdAtMs: Date.now(),
+        read: false
+      });
+    }
+    async function notifyMentions(text, postId) {
+      const usernames = new Set(Array.from(text.matchAll(/@([A-Za-z0-9._]{3,24})/g), (match) => match[1].toLowerCase()));
+      for (const username of usernames) {
+        const matches = await getDocs(query(collection(activeDb, "users"), where("username", "==", username), limit(1)));
+        if (!matches.empty) await createNotification(matches.docs[0].id, "mention", "mentioned you in a thread", postId);
+      }
+    }
 
     window.CHATLEDGER_FIRESTORE = {
       setScope(id) { scope = id; },
@@ -923,11 +947,87 @@
         }
         return out;
       },
-      setFollow(me, other, on) {
+      async setFollow(me, other, on) {
+        if (me === other) return;
+        const mine = doc(activeDb, "users", me);
+        const theirs = doc(activeDb, "users", other);
+        const request = doc(activeDb, "users", other, "followRequests", me);
+        if (on) {
+          const target = await getDoc(theirs);
+          if (target.data()?.isPrivate === true) {
+            const existing = await getDoc(request);
+            if (!existing.exists()) {
+              const actor = await getDoc(mine);
+              await setDoc(request, {
+                displayName: actor.data()?.displayName || "Member",
+                photoURL: actor.data()?.photoURL || "",
+                createdAtMs: Date.now()
+              });
+              await createNotification(other, "followRequest", "requested to follow you");
+            }
+            return;
+          }
+        } else {
+          const pending = await getDoc(request);
+          if (pending.exists()) {
+            await deleteDoc(request);
+            return;
+          }
+        }
         const b = writeBatch(activeDb);
-        b.set(doc(activeDb, "users", me), { following: on ? arrayUnion(other) : arrayRemove(other) }, { merge: true });
-        b.set(doc(activeDb, "users", other), { followers: on ? arrayUnion(me) : arrayRemove(me) }, { merge: true });
-        return b.commit();
+        b.set(mine, { following: on ? arrayUnion(other) : arrayRemove(other) }, { merge: true });
+        b.set(theirs, { followers: on ? arrayUnion(me) : arrayRemove(me) }, { merge: true });
+        await b.commit();
+        if (on) await createNotification(other, "follow", "started following you");
+      },
+      async approveFollowRequest(targetUid, requesterUid) {
+        const target = doc(activeDb, "users", targetUid);
+        const requester = doc(activeDb, "users", requesterUid);
+        const request = doc(activeDb, "users", targetUid, "followRequests", requesterUid);
+        await runTransaction(activeDb, async (tx) => {
+          const snap = await tx.get(request);
+          if (!snap.exists()) return;
+          tx.set(target, { followers: arrayUnion(requesterUid) }, { merge: true });
+          tx.set(requester, { following: arrayUnion(targetUid) }, { merge: true });
+          tx.delete(request);
+        });
+        await createNotification(requesterUid, "follow", "accepted your follow request");
+      },
+      rejectFollowRequest(targetUid, requesterUid) {
+        return deleteDoc(doc(activeDb, "users", targetUid, "followRequests", requesterUid));
+      },
+      setPrivateAccount(uid, isPrivate) {
+        return setDoc(doc(activeDb, "users", uid), { isPrivate }, { merge: true });
+      },
+      async getFollowRequest(targetUid, requesterUid) {
+        return (await getDoc(doc(activeDb, "users", targetUid, "followRequests", requesterUid))).exists();
+      },
+      async setProfileStatus(uid, status) {
+        return setDoc(doc(activeDb, "users", uid), { profileStatus: status }, { merge: true });
+      },
+      async setNotificationPreference(uid, type, enabled) {
+        const user = doc(activeDb, "users", uid);
+        const snap = await getDoc(user);
+        const preferences = { ...(snap.data()?.notificationPreferences || {}), [type]: enabled };
+        return setDoc(user, { notificationPreferences: preferences }, { merge: true });
+      },
+      subscribeNotifications(uid, cb, onError) {
+        const q = query(collection(activeDb, "users", uid, "notifications"), orderBy("createdAtMs", "desc"), limit(100));
+        return onSnapshot(q, (snap) => cb(snap.docs.map((d) => Object.assign({ id: d.id }, d.data()))), onError);
+      },
+      subscribeFollowRequests(uid, cb, onError) {
+        const q = query(collection(activeDb, "users", uid, "followRequests"), orderBy("createdAtMs"));
+        return onSnapshot(q, (snap) => cb(snap.docs.map((d) => Object.assign({ uid: d.id }, d.data()))), onError);
+      },
+      watchFollowRequest(targetUid, requesterUid, cb, onError) {
+        return onSnapshot(
+          doc(activeDb, "users", targetUid, "followRequests", requesterUid),
+          (snap) => cb(snap.exists()),
+          onError
+        );
+      },
+      markNotificationRead(uid, id) {
+        return updateDoc(doc(activeDb, "users", uid, "notifications", id), { read: true });
       },
       updatePostText(id, text, communityId) { return updateDoc(ref(id, communityId), { content: text, editedAtMs: Date.now() }); },
       subscribeCommunities(cb, onError) {
@@ -953,16 +1053,21 @@
         const storyRef = doc(collection(activeDb, "stories"));
         await setDoc(storyRef, { ...story, id: storyRef.id });
       },
-      toggleCommentLike(postId, commentId, uid, communityId) {
-        return runTransaction(activeDb, async (tx) => {
+      async toggleCommentLike(postId, commentId, uid, communityId) {
+        let didLike = false;
+        let commentAuthorUid = "";
+        await runTransaction(activeDb, async (tx) => {
           const snap = await tx.get(ref(postId, communityId));
           const comments = (snap.data().comments || []).map((c) => {
             if (c.id !== commentId) return c;
             const likes = c.likes || [];
+            didLike = !likes.includes(uid);
+            commentAuthorUid = c.authorUid || "";
             return { ...c, likes: likes.includes(uid) ? likes.filter((x) => x !== uid) : [...likes, uid] };
           });
           tx.update(ref(postId, communityId), { comments });
         });
+        if (didLike) await createNotification(commentAuthorUid, "like", "liked your reply", postId);
       },
       async connect(appCompat) {
         // Wait until this SDK copy has the Google user, or the rules reject every read.
@@ -995,11 +1100,24 @@
         if (!activeDb) throw new Error("firestore-not-connected");
         const { communityId, ...data } = post;
         await setDoc(ref(post.id, communityId), data);
+        await notifyMentions(post.content || "", post.id);
       },
       async toggleReaction(postId, field, uid, shouldAdd, communityId) {
         if (!activeDb) throw new Error("firestore-not-connected");
         await updateDoc(ref(postId, communityId), {
           [field]: shouldAdd ? arrayUnion(uid) : arrayRemove(uid)
+        });
+        if (shouldAdd && field === "likes") {
+          const post = await getDoc(ref(postId, communityId));
+          await createNotification(post.data()?.authorUid, "like", "liked your thread", postId);
+        } else if (shouldAdd && field === "reposts") {
+          const post = await getDoc(ref(postId, communityId));
+          await createNotification(post.data()?.authorUid, "repost", "reposted your thread", postId);
+        }
+      },
+      toggleArchive(postId, uid, shouldAdd, communityId) {
+        return updateDoc(ref(postId, communityId), {
+          archivedBy: shouldAdd ? arrayUnion(uid) : arrayRemove(uid)
         });
       },
       async addComment(postId, comment, communityId) {
@@ -1007,6 +1125,9 @@
         await updateDoc(ref(postId, communityId), {
           comments: arrayUnion(comment)
         });
+        const post = await getDoc(ref(postId, communityId));
+        await createNotification(post.data()?.authorUid, "reply", "replied to your thread", postId);
+        await notifyMentions(comment.text || "", postId);
       },
       async deletePost(postId, communityId) {
         if (!activeDb) throw new Error("firestore-not-connected");

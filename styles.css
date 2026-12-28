@@ -2234,7 +2234,7 @@ button {
 
 .dash-layout {
   display: grid;
-  grid-template-columns: 230px minmax(0, 640px) 280px;
+  grid-template-columns: 64px minmax(0, 660px) 260px;
   gap: 24px;
   align-items: start;
   justify-content: center;
@@ -2251,17 +2251,19 @@ button {
 .dash-nav-btn {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: 10px;
-  width: 100%;
-  padding: 11px 14px;
-  border-radius: 12px;
+  width: 50px;
+  height: 50px;
+  padding: 8px;
+  border-radius: 50%;
+  position: relative;
   border: 1px solid transparent;
   background: transparent;
   color: var(--ink-secondary);
   font-size: 14.5px;
   font-weight: 600;
-  text-align: left;
+  text-align: center;
   transition: var(--transition);
 }
 
@@ -2281,7 +2283,8 @@ button {
 .dash-nav-left {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  justify-content: center;
+  font-size: 21px;
 }
 
 .dash-badge {
@@ -2300,11 +2303,21 @@ button {
 }
 
 .dash-center-shell {
-  background: var(--bg-surface);
-  border: 1px solid var(--border-light);
-  border-radius: 22px;
-  box-shadow: var(--shadow-md);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
   overflow: hidden;
+}
+
+.dash-nav-dot {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--rose-600);
 }
 
 .dash-feed-header {
@@ -2505,6 +2518,136 @@ button {
 
 .thread-post:hover {
   background: rgba(148, 163, 184, 0.04);
+}
+
+.profile-status {
+  display: inline-block;
+  margin: 8px 0 0;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+  font-size: 12px;
+}
+
+.activity-panel {
+  padding: 6px 18px 18px;
+}
+
+.activity-tabs {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--border-light);
+  margin-bottom: 8px;
+}
+
+.activity-tabs button {
+  flex: 0 0 auto;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  padding: 12px 8px;
+  color: var(--ink-secondary);
+  font-weight: 600;
+}
+
+.activity-tabs button.active {
+  color: var(--ink-primary);
+  border-bottom-color: var(--emerald-600);
+}
+
+.activity-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--border-light);
+  background: transparent;
+  color: var(--ink-primary);
+  text-align: left;
+}
+
+.activity-person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.activity-person > span:last-child {
+  display: grid;
+  gap: 3px;
+}
+
+.activity-person small,
+.profile-settings small {
+  color: var(--ink-muted);
+}
+
+.activity-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.activity-repost {
+  padding: 14px 4px;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.activity-repost small {
+  color: var(--ink-muted);
+}
+
+.profile-settings {
+  display: grid;
+  padding: 8px 18px 22px;
+}
+
+.profile-settings h3 {
+  margin: 18px 0 8px;
+  font-size: 14px;
+  color: var(--ink-muted);
+  text-transform: uppercase;
+  letter-spacing: .08em;
+}
+
+.profile-settings > button:not(.btn) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--border-light);
+  background: transparent;
+  color: var(--ink-primary);
+  text-align: left;
+}
+
+.profile-settings > button span {
+  margin-left: auto;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.profile-settings label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 4px;
+  border-bottom: 1px solid var(--border-light);
+}
+
+.profile-settings label span {
+  display: grid;
+  gap: 4px;
+}
+
+.profile-settings input[type="text"] {
+  max-width: 220px;
 }
 
 .post-head {
@@ -2725,6 +2868,7 @@ button {
 
   .dash-nav-btn {
     width: auto;
+    height: 42px;
     white-space: nowrap;
   }
 
