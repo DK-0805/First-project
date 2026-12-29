@@ -1,0 +1,54 @@
+{
+  "project_info": {
+    "project_number": "643696786127",
+    "project_id": "chat-ledger-21b02",
+    "storage_bucket": "chat-ledger-21b02.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:643696786127:android:a83d45a2bf68c3a1bc55ba",
+        "android_client_info": {
+          "package_name": "com.example.chatledger_app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "643696786127-kitrv57htlhqemitt39io2o4mj1avvvu.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.chatledger_app",
+            "certificate_hash": "84dd1eb56ac91259f4b9b22ba9268c52acf557db"
+          }
+        },
+        {
+          "client_id": "643696786127-sp2c1938sf54m5t2ag2fkonjb4rkdh03.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAL4Mj78V6BgFhVH2Nv3t4buMXOHCH5kZ4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "643696786127-sp2c1938sf54m5t2ag2fkonjb4rkdh03.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "643696786127-itr213bpup204gbvpsk4nchhsut0elum.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.chatledgerApp"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

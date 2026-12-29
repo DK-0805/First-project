@@ -1,0 +1,28 @@
+<svg width="48" height="48" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="clHexBase" x1="6" y1="4" x2="42" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="55%" stop-color="#091a24"/>
+      <stop offset="100%" stop-color="#17193b"/>
+    </linearGradient>
+    <linearGradient id="clHexRim" x1="6" y1="4" x2="42" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="50%" stop-color="#06b6d4"/>
+      <stop offset="100%" stop-color="#818cf8"/>
+    </linearGradient>
+    <linearGradient id="clRibbonC" x1="12" y1="13" x2="31" y2="34" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+    <linearGradient id="clRibbonL" x1="21" y1="14" x2="35" y2="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#c7d2fe"/>
+    </linearGradient>
+  </defs>
+  <path d="M24 3.5L41.5 13.5V30.5L24 40.5L13.6 34.6L5.8 40.8L8.1 31.4L6.5 30.5V13.5L24 3.5Z" fill="url(#clHexBase)" stroke="url(#clHexRim)" stroke-width="2.1" stroke-linejoin="round"/>
+  <path d="M24 4.8L40.2 14.1L24 23.2L7.8 14.1L24 4.8Z" fill="#ffffff" fill-opacity="0.06"/>
+  <path d="M31.6 16.9A9.6 9.6 0 1 0 30.8 30.2" stroke="url(#clRibbonC)" stroke-width="4.2" stroke-linecap="round"/>
+  <path d="M21.8 14.5V27.4H33.2" stroke="#0b1322" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M21.8 14.5V27.4H33.2" stroke="url(#clRibbonL)" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M33.6 11.4L34.9 14.3L37.8 15.6L34.9 16.9L33.6 19.8L32.3 16.9L29.4 15.6L32.3 14.3Z" fill="#38bdf8"/>
+</svg>
