@@ -1048,7 +1048,14 @@
           tx.set(requester, { following: arrayUnion(targetUid) }, { merge: true });
           tx.delete(request);
         });
-        await createNotification(requesterUid, "follow", "accepted your follow request");
+        let notificationError = "";
+        try {
+          await createNotification(requesterUid, "follow", "accepted your follow request");
+        } catch (error) {
+          notificationError = (error && (error.code || error.message)) || "error";
+          console.error("[ChatLedger] Follow request was accepted, but its notification failed:", error);
+        }
+        return { notificationError };
       },
       rejectFollowRequest(targetUid, requesterUid) {
         return deleteDoc(doc(activeDb, "users", targetUid, "followRequests", requesterUid));
@@ -1269,11 +1276,18 @@
         const q = query(collection(activeDb, "users", uid, "followRequests"), orderBy("createdAtMs"));
         return onSnapshot(q, (snap) => cb(snap.docs.map((d) => Object.assign({ uid: d.id }, d.data()))), onError);
       },
-      markFollowRequestRead(uid, requesterUid) {
-        return updateDoc(
-          doc(activeDb, "users", uid, "followRequests", requesterUid),
-          { read: true }
-        );
+      async markFollowRequestsRead(uid, requesterUids) {
+        const ids = [...new Set(requesterUids.filter(Boolean))];
+        for (let offset = 0; offset < ids.length; offset += 450) {
+          const batch = writeBatch(activeDb);
+          for (const requesterUid of ids.slice(offset, offset + 450)) {
+            batch.update(
+              doc(activeDb, "users", uid, "followRequests", requesterUid),
+              { read: true }
+            );
+          }
+          await batch.commit();
+        }
       },
       watchFollowRequest(targetUid, requesterUid, cb, onError) {
         return onSnapshot(
@@ -1284,6 +1298,16 @@
       },
       markNotificationRead(uid, id) {
         return updateDoc(doc(activeDb, "users", uid, "notifications", id), { read: true });
+      },
+      async markNotificationsRead(uid, notificationIds) {
+        const ids = [...new Set(notificationIds.filter(Boolean))];
+        for (let offset = 0; offset < ids.length; offset += 450) {
+          const batch = writeBatch(activeDb);
+          for (const id of ids.slice(offset, offset + 450)) {
+            batch.update(doc(activeDb, "users", uid, "notifications", id), { read: true });
+          }
+          await batch.commit();
+        }
       },
       updatePostText(id, text, communityId) { return updateDoc(ref(id, communityId), { content: text, editedAtMs: Date.now() }); },
       subscribeCommunities(cb, onError) {
