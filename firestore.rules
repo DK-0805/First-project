@@ -1,0 +1,410 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function mine() { return resource.data.authorUid == request.auth.uid; }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+    function userBlocks(ownerUid, viewerUid) {
+      return exists(/databases/$(database)/documents/users/$(ownerUid))
+        && viewerUid in get(
+          /databases/$(database)/documents/users/$(ownerUid)
+        ).data.get('blockedUids', []);
+    }
+    function postInteractionAllowed() {
+      return !userBlocks(resource.data.authorUid, request.auth.uid)
+        && (!changed().hasAny(['comments'])
+          || !(request.auth.uid in get(
+            /databases/$(database)/documents/users/$(resource.data.authorUid)
+          ).data.get('restrictedUids', [])));
+    }
+    function reactionOnly() {
+      return changed().hasOnly(['likes','saves','comments','reposts'])
+        && postInteractionAllowed();
+    }
+    function ownEdit() { return mine() && changed().hasOnly(['content','editedAtMs']); }
+    function ownArchive() {
+      return mine()
+        && changed().hasOnly(['archivedBy'])
+        && request.resource.data.archivedBy is list
+        && request.resource.data.archivedBy.toSet().difference(resource.data.get('archivedBy', []).toSet()).hasOnly([request.auth.uid])
+        && resource.data.get('archivedBy', []).toSet().difference(request.resource.data.archivedBy.toSet()).hasOnly([request.auth.uid]);
+    }
+    function validVoteChange(oldOption, newOption) {
+      return oldOption.id == newOption.id
+        && oldOption.text == newOption.text
+        && oldOption.voters is list
+        && newOption.voters is list
+        && newOption.voters.size() == newOption.voters.toSet().size()
+        && oldOption.voters.toSet().difference(newOption.voters.toSet()).hasOnly([request.auth.uid])
+        && newOption.voters.toSet().difference(oldOption.voters.toSet()).hasOnly([request.auth.uid]);
+    }
+    function oneVotePerMember(options) {
+      let uid = request.auth.uid;
+      return !(uid in options[0].voters && uid in options[1].voters)
+        && (options.size() < 3 || (!(uid in options[0].voters && uid in options[2].voters)
+          && !(uid in options[1].voters && uid in options[2].voters)))
+        && (options.size() < 4 || (!(uid in options[0].voters && uid in options[3].voters)
+          && !(uid in options[1].voters && uid in options[3].voters)
+          && !(uid in options[2].voters && uid in options[3].voters)));
+    }
+    function pollVoteOnly() {
+      let oldPoll = resource.data.poll;
+      let newPoll = request.resource.data.poll;
+      let oldOptions = oldPoll.options;
+      let newOptions = newPoll.options;
+      return changed().hasOnly(['poll'])
+        && postInteractionAllowed()
+        && oldPoll is map
+        && newPoll is map
+        && oldPoll.question == newPoll.question
+        && oldPoll.endsAtMs == newPoll.endsAtMs
+        && oldOptions is list
+        && newOptions is list
+        && oldOptions.size() >= 2
+        && oldOptions.size() <= 4
+        && newOptions.size() == oldOptions.size()
+        && validVoteChange(oldOptions[0], newOptions[0])
+        && validVoteChange(oldOptions[1], newOptions[1])
+        && (oldOptions.size() < 3 || validVoteChange(oldOptions[2], newOptions[2]))
+        && (oldOptions.size() < 4 || validVoteChange(oldOptions[3], newOptions[3]))
+        && oneVotePerMember(newOptions);
+    }
+
+    match /posts/{postId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.authorUid == request.auth.uid
+        && !request.resource.data.keys().hasAny(['visibleTo']);
+      allow update: if signedIn() && (reactionOnly() || ownEdit() || ownArchive() || pollVoteOnly());
+      allow delete: if signedIn() && mine();
+    }
+
+    match /stories/{storyId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.authorUid == request.auth.uid
+        && !request.resource.data.keys().hasAny(['visibleTo'])
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
+        && request.resource.data.text.size() <= 280
+        && request.resource.data.createdAtMs is int
+        && request.resource.data.expiresAtMs == request.resource.data.createdAtMs + 86400000;
+      allow update: if signedIn()
+        && changed().hasOnly(['seenBy'])
+        && request.resource.data.seenBy is list
+        && request.resource.data.seenBy.hasAll(resource.data.get('seenBy', []))
+        && request.auth.uid in request.resource.data.seenBy
+        && !(request.auth.uid in resource.data.get('seenBy', []))
+        && request.resource.data.seenBy.size()
+          == resource.data.get('seenBy', []).size() + 1;
+      allow delete: if signedIn() && resource.data.authorUid == request.auth.uid;
+    }
+
+    match /conversations/{conversationId} {
+      function allowedParticipant(participants) {
+        let otherUid = participants[0] == request.auth.uid
+          ? participants[1]
+          : participants[0];
+        return signedIn()
+          && request.auth.uid in participants
+          && !userBlocks(otherUid, request.auth.uid)
+          && !userBlocks(request.auth.uid, otherUid);
+      }
+      function participant() {
+        return signedIn() && request.auth.uid in resource.data.participants;
+      }
+      function otherParticipant() {
+        return resource.data.participants[0] == request.auth.uid
+          ? resource.data.participants[1]
+          : resource.data.participants[0];
+      }
+      allow read: if participant();
+      allow create: if allowedParticipant(request.resource.data.participants)
+        && request.resource.data.keys().hasOnly([
+          'participants', 'participantNames', 'participantPhotos',
+          'createdAtMs', 'updatedAtMs', 'lastMessageText', 'lastMessageId',
+          'lastMessageAtMs', 'lastSenderUid', 'unreadCounts', 'lastReadAtMs'
+        ])
+        && request.resource.data.keys().hasAll([
+          'participants', 'participantNames', 'participantPhotos',
+          'createdAtMs', 'updatedAtMs', 'lastMessageText', 'lastMessageId',
+          'lastMessageAtMs', 'lastSenderUid', 'unreadCounts', 'lastReadAtMs'
+        ])
+        && request.resource.data.participants is list
+        && request.resource.data.participants.size() == 2
+        && request.resource.data.participants.toSet().size() == 2
+        && request.auth.uid in request.resource.data.participants
+        && request.resource.data.participantNames is map
+        && request.resource.data.participantPhotos is map
+        && request.resource.data.createdAtMs is int
+        && request.resource.data.updatedAtMs is int
+        && request.resource.data.lastMessageAtMs is int
+        && request.resource.data.unreadCounts is map
+        && request.resource.data.lastReadAtMs is map
+        && request.resource.data.unreadCounts[request.auth.uid] == 0
+        && request.resource.data.unreadCounts[
+          request.resource.data.participants[0] == request.auth.uid
+            ? request.resource.data.participants[1]
+            : request.resource.data.participants[0]
+        ] == 0
+        && request.resource.data.lastReadAtMs[request.auth.uid] is int
+        && request.resource.data.lastReadAtMs[
+          request.resource.data.participants[0] == request.auth.uid
+            ? request.resource.data.participants[1]
+            : request.resource.data.participants[0]
+        ] is int
+        && request.resource.data.lastMessageText == ''
+        && request.resource.data.lastMessageId == ''
+        && request.resource.data.lastSenderUid == '';
+      allow update: if participant()
+        && allowedParticipant(resource.data.participants)
+        && changed().hasOnly([
+          'lastMessageText', 'lastMessageId', 'lastMessageAtMs', 'lastSenderUid',
+          'updatedAtMs', 'unreadCounts', 'lastReadAtMs'
+        ])
+        && (
+          (
+            request.resource.data.lastSenderUid == request.auth.uid
+            && request.resource.data.lastMessageText is string
+            && request.resource.data.lastMessageText.size() > 0
+            && request.resource.data.lastMessageText.size() <= 2000
+            && request.resource.data.lastMessageId is string
+            && request.resource.data.lastMessageId.size() > 0
+            && request.resource.data.lastMessageAtMs is int
+            && request.resource.data.updatedAtMs == request.resource.data.lastMessageAtMs
+            && request.resource.data.unreadCounts[request.auth.uid] == 0
+            && request.resource.data.unreadCounts[otherParticipant()]
+              == resource.data.unreadCounts[otherParticipant()] + 1
+            && request.resource.data.lastReadAtMs == resource.data.lastReadAtMs
+            && existsAfter(
+              /databases/$(database)/documents/conversations/$(conversationId)/messages/$(request.resource.data.lastMessageId)
+            )
+            && getAfter(
+              /databases/$(database)/documents/conversations/$(conversationId)/messages/$(request.resource.data.lastMessageId)
+            ).data.senderUid == request.auth.uid
+            && getAfter(
+              /databases/$(database)/documents/conversations/$(conversationId)/messages/$(request.resource.data.lastMessageId)
+            ).data.text == request.resource.data.lastMessageText
+            && getAfter(
+              /databases/$(database)/documents/conversations/$(conversationId)/messages/$(request.resource.data.lastMessageId)
+            ).data.createdAtMs == request.resource.data.lastMessageAtMs
+          )
+          ||
+          (
+            request.resource.data.lastSenderUid == resource.data.lastSenderUid
+            && request.resource.data.lastMessageText == resource.data.lastMessageText
+            && request.resource.data.lastMessageId == resource.data.lastMessageId
+            && request.resource.data.lastMessageAtMs == resource.data.lastMessageAtMs
+            && request.resource.data.updatedAtMs == resource.data.updatedAtMs
+            && request.resource.data.unreadCounts[request.auth.uid] == 0
+            && request.resource.data.unreadCounts[otherParticipant()]
+              == resource.data.unreadCounts[otherParticipant()]
+            && request.resource.data.lastReadAtMs[request.auth.uid]
+              >= resource.data.lastReadAtMs[request.auth.uid]
+            && request.resource.data.lastReadAtMs[otherParticipant()]
+              == resource.data.lastReadAtMs[otherParticipant()]
+          )
+        );
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        function conversationParticipant() {
+          let participants = get(
+            /databases/$(database)/documents/conversations/$(conversationId)
+          ).data.participants;
+          return signedIn() && request.auth.uid in participants;
+        }
+        function conversationMessageAllowed() {
+          let participants = get(
+            /databases/$(database)/documents/conversations/$(conversationId)
+          ).data.participants;
+          return allowedParticipant(participants);
+        }
+        allow read: if conversationParticipant();
+        allow create: if conversationParticipant()
+          && conversationMessageAllowed()
+          && request.resource.data.keys().hasOnly([
+            'senderUid', 'senderName', 'senderPhoto', 'text', 'createdAtMs'
+          ])
+          && request.resource.data.keys().hasAll([
+            'senderUid', 'senderName', 'senderPhoto', 'text', 'createdAtMs'
+          ])
+          && request.resource.data.senderUid == request.auth.uid
+          && request.resource.data.senderName is string
+          && request.resource.data.senderPhoto is string
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 2000
+          && request.resource.data.createdAtMs is int
+          && getAfter(
+            /databases/$(database)/documents/conversations/$(conversationId)
+          ).data.lastSenderUid == request.auth.uid
+          && getAfter(
+            /databases/$(database)/documents/conversations/$(conversationId)
+          ).data.lastMessageId == messageId
+          && getAfter(
+            /databases/$(database)/documents/conversations/$(conversationId)
+          ).data.lastMessageText == request.resource.data.text
+          && getAfter(
+            /databases/$(database)/documents/conversations/$(conversationId)
+          ).data.lastMessageAtMs == request.resource.data.createdAtMs;
+        allow update, delete: if false;
+      }
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn();
+      // your own profile
+      allow create, update: if signedIn() && request.auth.uid == uid;
+      // someone following or unfollowing you changes only your followers list, only by their own id
+      allow create: if signedIn() && request.resource.data.keys().hasOnly(['followers'])
+        && request.resource.data.followers == [request.auth.uid];
+      allow update: if signedIn() && changed().hasOnly(['followers'])
+        && request.resource.data.followers.toSet().difference(resource.data.get('followers', []).toSet()).hasOnly([request.auth.uid])
+        && resource.data.get('followers', []).toSet().difference(request.resource.data.followers.toSet()).hasOnly([request.auth.uid]);
+      allow update: if signedIn()
+        && changed().hasOnly(['following'])
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid)/followRequests/$(uid))
+        && request.resource.data.following is list
+        && request.resource.data.following.toSet().difference(resource.data.get('following', []).toSet()).hasOnly([request.auth.uid]);
+
+      match /followRequests/{requesterUid} {
+        allow read: if signedIn()
+          && (request.auth.uid == uid || request.auth.uid == requesterUid);
+        allow create: if signedIn()
+          && request.auth.uid == requesterUid
+          && get(/databases/$(database)/documents/users/$(uid)).data.get('isPrivate', false) == true
+          && request.resource.data.keys().hasOnly(['displayName', 'photoURL', 'createdAtMs', 'read'])
+          && request.resource.data.createdAtMs is int
+          && request.resource.data.read == false;
+        allow delete: if signedIn()
+          && (request.auth.uid == uid || request.auth.uid == requesterUid);
+        allow update: if signedIn()
+          && request.auth.uid == uid
+          && changed().hasOnly(['read'])
+          && request.resource.data.read is bool;
+      }
+
+      match /notifications/{notificationId} {
+        allow read, delete: if signedIn() && request.auth.uid == uid;
+        allow create: if signedIn()
+          && request.auth.uid != uid
+          && request.resource.data.actorUid == request.auth.uid
+          && request.resource.data.keys().hasOnly([
+            'actorUid', 'actorName', 'actorPhoto', 'type', 'text',
+            'postId', 'createdAtMs', 'read'
+          ])
+          && request.resource.data.type in ['follow', 'followRequest', 'like', 'reply', 'repost', 'mention']
+          && request.resource.data.createdAtMs is int
+          && request.resource.data.read == false;
+        allow update: if signedIn()
+          && request.auth.uid == uid
+          && changed().hasOnly(['read'])
+          && request.resource.data.read is bool;
+      }
+
+      match /pushTokens/{tokenId} {
+        allow read, delete: if signedIn() && request.auth.uid == uid;
+        allow create, update: if signedIn()
+          && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['token', 'platform', 'updatedAtMs'])
+          && request.resource.data.keys().hasAll(['token', 'platform', 'updatedAtMs'])
+          && request.resource.data.token is string
+          && request.resource.data.token.size() >= 20
+          && request.resource.data.platform in ['web', 'android']
+          && request.resource.data.updatedAtMs is int;
+      }
+    }
+
+    match /communities/{id} {
+      function communityAdmins(data) {
+        return data.get('adminUids', [data.ownerUid]).toSet();
+      }
+      function communityAdmin() {
+        return signedIn()
+          && request.auth.uid in resource.data.members
+          && (request.auth.uid == resource.data.ownerUid
+            || request.auth.uid in communityAdmins(resource.data));
+      }
+      function selfMembershipChange() {
+        let added = request.resource.data.members.toSet()
+          .difference(resource.data.members.toSet());
+        let removed = resource.data.members.toSet()
+          .difference(request.resource.data.members.toSet());
+        let currentAdmins = communityAdmins(resource.data);
+        let nextAdmins = communityAdmins(request.resource.data);
+        return signedIn()
+          && changed().hasOnly(['members', 'adminUids'])
+          && added.hasOnly([request.auth.uid])
+          && removed.hasOnly([request.auth.uid])
+          && !(resource.data.ownerUid in removed)
+          && currentAdmins.difference(nextAdmins).hasOnly([request.auth.uid])
+          && nextAdmins.difference(currentAdmins).size() == 0
+          && request.resource.data.members.toSet().hasAll(nextAdmins);
+      }
+      function communityDetailsChange() {
+        return communityAdmin()
+          && changed().hasOnly(['name', 'description', 'isPrivate'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() >= 2
+          && request.resource.data.name.size() <= 50
+          && request.resource.data.description is string
+          && request.resource.data.description.size() <= 300
+          && request.resource.data.get('isPrivate', false) is bool;
+      }
+      function communityAdminsChange() {
+        let admins = request.resource.data.adminUids;
+        return signedIn()
+          && request.auth.uid == resource.data.ownerUid
+          && changed().hasOnly(['adminUids'])
+          && admins is list
+          && admins.size() == admins.toSet().size()
+          && request.auth.uid in admins
+          && request.resource.data.members.toSet().hasAll(admins.toSet());
+      }
+      function communityMemberRemoval() {
+        let removed = resource.data.members.toSet()
+          .difference(request.resource.data.members.toSet());
+        let added = request.resource.data.members.toSet()
+          .difference(resource.data.members.toSet());
+        let currentAdmins = communityAdmins(resource.data);
+        let nextAdmins = communityAdmins(request.resource.data);
+        return communityAdmin()
+          && changed().hasOnly(['members', 'adminUids'])
+          && removed.size() == 1
+          && added.size() == 0
+          && !(resource.data.ownerUid in removed)
+          && (request.auth.uid == resource.data.ownerUid
+            || currentAdmins.difference(removed).size() == currentAdmins.size())
+          && currentAdmins.difference(nextAdmins).hasOnly(removed)
+          && nextAdmins.difference(currentAdmins).size() == 0
+          && request.resource.data.members.toSet().hasAll(nextAdmins);
+      }
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.members == [request.auth.uid]
+        && request.resource.data.get('adminUids', [request.auth.uid]) == [request.auth.uid]
+        && request.resource.data.get('isPrivate', false) is bool;
+      allow update: if selfMembershipChange()
+        || communityDetailsChange()
+        || communityAdminsChange()
+        || communityMemberRemoval();
+
+      match /posts/{postId} {
+        function member() {
+          return signedIn() && request.auth.uid in get(/databases/$(database)/documents/communities/$(id)).data.members;
+        }
+        allow read: if member()
+          || (signedIn() && get(
+            /databases/$(database)/documents/communities/$(id)
+          ).data.get('isPrivate', false) == false);
+        allow create: if member()
+          && request.resource.data.authorUid == request.auth.uid
+          && !request.resource.data.keys().hasAny(['visibleTo']);
+        allow update: if member() && (reactionOnly() || ownEdit() || ownArchive() || pollVoteOnly());
+        allow delete: if member() && mine();
+      }
+
+    }
+  }
+}

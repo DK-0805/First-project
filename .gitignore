@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Miscellaneous
 *.class
 *.log
@@ -46,3 +47,6 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+=======
+node_modules/
+>>>>>>> 1fd62f069ed69d55af86af20aeb1a52e6e34ee1d
