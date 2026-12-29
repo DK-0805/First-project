@@ -65,7 +65,6 @@
     composerPreview: false,
     composerCodeMode: false,
     composerMedia: [],
-    composerAudience: "everyone",
     composerPoll: false,
     composerPollQuestion: "",
     composerPollOptions: ["", ""],
@@ -85,49 +84,8 @@
     postsMode: "local",
     firestoreError: ""
   };
-  let restoredRouteUid = "";
-  let pendingCommunityRestoreId = null;
-  let pendingConversationRestoreUid = null;
   let activeMentionProfiles = [];
   let activeMentionIndex = -1;
-
-  function restoreDashboardRoute(uid) {
-    if (restoredRouteUid === uid) return;
-    restoredRouteUid = uid;
-    try {
-      const saved = JSON.parse(sessionStorage.getItem("chatledger-dashboard-" + uid) || "null");
-      if (!saved) return;
-      const validTabs = ["feed", "messages", "profile", "activity", "communities", "settings", "saved", "likes", "archive"];
-      if (validTabs.includes(saved.dashTab)) state.dashTab = saved.dashTab;
-      if (["posts", "replies", "media", "likes"].includes(saved.profileTab)) state.profileTab = saved.profileTab;
-      if (["requests", "mentions", "following", "reposts", "notifications"].includes(saved.activityTab)) {
-        state.activityTab = saved.activityTab;
-      }
-      state.profileUid = typeof saved.profileUid === "string" ? saved.profileUid : null;
-      pendingCommunityRestoreId = typeof saved.communityId === "string" ? saved.communityId : null;
-      pendingConversationRestoreUid = typeof saved.conversationUid === "string" ? saved.conversationUid : null;
-      if (saved.activeView === "dashboard") state.activeView = "dashboard";
-    } catch (error) {
-      console.warn("[ChatLedger] Could not restore dashboard location:", error);
-    }
-  }
-
-  function persistDashboardRoute() {
-    if (!state.currentUser) return;
-    try {
-      sessionStorage.setItem("chatledger-dashboard-" + state.currentUser.uid, JSON.stringify({
-        activeView: state.activeView,
-        dashTab: state.dashTab,
-        profileTab: state.profileTab,
-        activityTab: state.activityTab,
-        profileUid: state.profileUid,
-        communityId: state.community?.id || null,
-        conversationUid: state.activeConversationUser?.uid || null
-      }));
-    } catch (error) {
-      console.warn("[ChatLedger] Could not save dashboard location:", error);
-    }
-  }
 
   function showToast(msg, actionLabel, action) {
     const el = document.getElementById("toast");
@@ -1182,10 +1140,8 @@
           }
           syncAuthUI();
           if (user) {
-            restoreDashboardRoute(user.uid);
             if (new URLSearchParams(window.location.search).get("open") === "messages") {
               state.dashTab = "messages";
-              pendingConversationRestoreUid = null;
               try { history.replaceState(null, "", "#dashboard"); } catch (err) {
                 console.warn("[ChatLedger] Could not clear notification navigation parameters:", err);
               }
@@ -1195,9 +1151,6 @@
               renderDashboard();
             }
           } else {
-            restoredRouteUid = "";
-            pendingCommunityRestoreId = null;
-            pendingConversationRestoreUid = null;
             recentlyPublishedPostKeys.clear();
             stopPostSubscriptions();
             if (conversationsUnsubscribe) {
@@ -1520,12 +1473,6 @@
       if (!state.peopleUnsubscribe && bridge.subscribeUsers) {
         state.peopleUnsubscribe = bridge.subscribeUsers((people) => {
           state.people = people;
-          if (pendingConversationRestoreUid && state.dashTab === "messages" &&
-              people.some((person) => person.uid === pendingConversationRestoreUid)) {
-            const conversationUid = pendingConversationRestoreUid;
-            pendingConversationRestoreUid = null;
-            openDirectConversation(conversationUid);
-          }
           if (state.activeView === "dashboard" && !state.showProfileEditor) {
             const editor = document.getElementById("postComposerInput");
             if (editor && document.activeElement === editor) updateMentionSuggestions(editor);
@@ -1680,7 +1627,6 @@
     const own = state.users[user.uid] || {};
     const profile = state.users[uid] || {};
     const entries = [
-      ["closeFriendsUids", "Close Friends", (own.closeFriendsUids || []).includes(uid)],
       ["mutedUids", "Mute user", (own.mutedUids || []).includes(uid)],
       ["restrictedUids", "Restrict", (own.restrictedUids || []).includes(uid)],
       ["blockedUids", "Block user", (own.blockedUids || []).includes(uid)]
@@ -2096,13 +2042,6 @@
     communitiesUnsubscribe = window.CHATLEDGER_FIRESTORE.subscribeCommunities(
       (list) => {
         state.communities = list;
-        if (pendingCommunityRestoreId) {
-          state.community = list.find((item) => item.id === pendingCommunityRestoreId) || null;
-          if (state.community) {
-            pendingCommunityRestoreId = null;
-            window.CHATLEDGER_FIRESTORE.setScope(state.community.id);
-          }
-        }
         if (state.community) {
           state.community = list.find((item) => item.id === state.community.id) || null;
         }
@@ -2620,7 +2559,7 @@
       return;
     }
     const newPost = {
-      id: `${state.composerAudience === "closeFriends" ? "cf__" : ""}post-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: "post-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
       authorUid: user.uid,
       authorName: user.displayName || "Member",
       authorPhoto: user.photoURL || "",
@@ -2631,9 +2570,6 @@
       comments: [],
       reposts: [],
       ...(state.community ? { communityId: state.community.id } : {}),
-      ...(state.composerAudience === "closeFriends" ? {
-        visibleTo: [...new Set([...(state.users[user.uid]?.closeFriendsUids || []), user.uid])]
-      } : {}),
       ...(state.composerPoll ? {
         poll: {
           question: pollQuestion,
@@ -2666,7 +2602,6 @@
     state.composerPollQuestion = "";
     state.composerPollOptions = ["", ""];
     state.composerText = "";
-    state.composerAudience = "everyone";
     state.composerPreview = false;
     state.composerCodeMode = false;
     state.emojiOpen = false;
@@ -2797,7 +2732,7 @@
           <button type="button" class="btn btn-ghost btn-sm" data-story-close>Close</button>
         </div>
         <textarea class="edit-box" name="storyText" maxlength="280" rows="5" required placeholder="Share a quick update..."></textarea>
-        <div class="story-compose-footer"><span data-story-count>0 / 280</span><label class="story-audience"><span>Audience</span><select class="field-input" name="storyAudience"><option value="everyone">Everyone</option><option value="closeFriends">Close Friends</option></select></label><button type="submit" class="btn btn-primary btn-sm">Share story</button></div>
+        <div class="story-compose-footer"><span data-story-count>0 / 280</span><button type="submit" class="btn btn-primary btn-sm">Share story</button></div>
       </form>`;
     overlay.addEventListener("click", (event) => {
       if (event.target === overlay || event.target.closest("[data-story-close]")) closeOverlay();
@@ -2823,9 +2758,6 @@
           createdAtMs,
           expiresAtMs: createdAtMs + 24 * 60 * 60 * 1000,
           seenBy: [],
-          ...(form.elements.storyAudience.value === "closeFriends" ? {
-            visibleTo: [...new Set([...(state.users[user.uid]?.closeFriendsUids || []), user.uid])]
-          } : {})
         });
         closeOverlay();
         refreshStoriesSubscription();
@@ -2942,8 +2874,6 @@
       `;
       return;
     }
-    persistDashboardRoute();
-
     const allPosts = [...state.posts].sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0));
     const savedPosts = allPosts.filter((p) =>
       (p.saves || []).includes(user.uid) && !(p.archivedBy || []).includes(p.authorUid)
@@ -3221,7 +3151,6 @@
         <button type="button" data-settings-action="liked">${icon("heart")} Likes <span>${likedPosts.length} threads</span></button>
         <button type="button" data-settings-action="archive">${icon("edit")} Archive <span>${archivedPosts.length} threads</span></button>
         <h3>Privacy</h3>
-        <button type="button" data-manage-profile-list="closeFriendsUids">Close Friends <span>${(ownControls.closeFriendsUids || []).length} people</span></button>
         <button type="button" data-manage-profile-list="mutedUids">Muted users <span>${mutedUids.length} people</span></button>
         <button type="button" data-manage-profile-list="restrictedUids">Restricted users <span>${restrictedUids.length} people</span></button>
         <button type="button" data-manage-profile-list="blockedUids">Blocked users <span>${blockedUids.length} people</span></button>
@@ -3448,10 +3377,6 @@
 
             <div class="composer-toolbar-actions">
               <span id="composerCharCount" class="mono" style="font-size:11.5px; color:var(--ink-muted);">${state.composerText.length} / 600</span>
-              <select class="field-input composer-audience" data-composer-audience aria-label="Post audience">
-                <option value="everyone" ${state.composerAudience === "everyone" ? "selected" : ""}>Everyone</option>
-                <option value="closeFriends" ${state.composerAudience === "closeFriends" ? "selected" : ""}>Close Friends</option>
-              </select>
               <button type="button" class="btn btn-primary btn-sm" id="publishPostBtn">Post Thread</button>
             </div>
             <div class="composer-storage-note">${icon("lock")}<span>Photo and video posts are paused because Firebase Storage requires project setup. Text posts and polls still work.</span></div>
@@ -3632,7 +3557,6 @@
                 <p style="font-size:13px; color:var(--ink-secondary);">${meta.desc}</p>
               </div>
               ${activeCommunity ? `<div class="community-header-actions"><button type="button" class="btn btn-secondary btn-sm" data-members="${escapeHtml(activeCommunity.id)}">${icon("users")} ${activeCommunity.members.length} members</button>${activeCommunity.members.includes(user.uid) && (activeCommunity.ownerUid === user.uid || activeCommunityAdmins.includes(user.uid)) ? `<button type="button" class="btn btn-secondary btn-sm" data-community-settings="${escapeHtml(activeCommunity.id)}" aria-label="Community settings" title="Community settings">${icon("settings")}</button>` : ""}</div>` : ""}
-              <button type="button" class="btn btn-ghost btn-sm dashboard-refresh" data-refresh-dashboard title="Refresh dashboard" aria-label="Refresh dashboard">${icon("refresh")}</button>
             </div>
             ${activeCommunityInfoHtml}
 
@@ -3717,7 +3641,6 @@
     container.querySelectorAll("[data-manage-profile-list]").forEach((el) => el.addEventListener("click", () => {
       const field = el.dataset.manageProfileList;
       const titles = {
-        closeFriendsUids: "Close Friends",
         mutedUids: "Muted users",
         restrictedUids: "Restricted users",
         blockedUids: "Blocked users",
@@ -4086,13 +4009,6 @@
       newMessageSearch.setSelectionRange(caret, caret);
     }
     const composerIn = document.getElementById("postComposerInput");
-    const refreshDashboardButton = container.querySelector("[data-refresh-dashboard]");
-    if (refreshDashboardButton) {
-      refreshDashboardButton.addEventListener("click", () => {
-        persistDashboardRoute();
-        window.location.reload();
-      });
-    }
     if (composerIn && wasTyping) { composerIn.focus(); const sel = window.getSelection(); sel.selectAllChildren(composerIn); sel.collapseToEnd(); }
     if (composerIn) {
       composerIn.addEventListener("beforeinput", (e) => {
@@ -4206,12 +4122,6 @@
 
     const pubBtn = document.getElementById("publishPostBtn");
     if (pubBtn) pubBtn.addEventListener("click", publishCommunityPost);
-    const composerAudience = container.querySelector("[data-composer-audience]");
-    if (composerAudience) {
-      composerAudience.addEventListener("change", () => {
-        state.composerAudience = composerAudience.value;
-      });
-    }
     const mediaInput = document.getElementById("composerMediaInput");
     const cameraInput = document.getElementById("composerCameraInput");
     const gifInput = document.getElementById("composerGifInput");

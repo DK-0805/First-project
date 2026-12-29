@@ -10,15 +10,6 @@ service cloud.firestore {
           /databases/$(database)/documents/users/$(ownerUid)
         ).data.get('blockedUids', []);
     }
-    function validCloseFriendsAudience(audience) {
-      let closeFriends = get(
-        /databases/$(database)/documents/users/$(request.auth.uid)
-      ).data.get('closeFriendsUids', []);
-      return audience is list
-        && request.auth.uid in audience
-        && audience.toSet().difference(closeFriends.toSet())
-          .hasOnly([request.auth.uid]);
-    }
     function postInteractionAllowed() {
       return !userBlocks(resource.data.authorUid, request.auth.uid)
         && (!changed().hasAny(['comments'])
@@ -88,21 +79,6 @@ service cloud.firestore {
       allow delete: if signedIn() && mine();
     }
 
-    match /closeFriendsPosts/{postId} {
-      function visibleToViewer(data) {
-        return signedIn()
-          && (data.authorUid == request.auth.uid
-            || request.auth.uid in data.get('visibleTo', []));
-      }
-      allow read: if visibleToViewer(resource.data);
-      allow create: if signedIn()
-        && request.resource.data.authorUid == request.auth.uid
-        && validCloseFriendsAudience(request.resource.data.visibleTo);
-      allow update: if visibleToViewer(resource.data)
-        && (reactionOnly() || ownEdit() || ownArchive() || pollVoteOnly());
-      allow delete: if signedIn() && mine();
-    }
-
     match /stories/{storyId} {
       allow read: if signedIn();
       allow create: if signedIn()
@@ -114,33 +90,6 @@ service cloud.firestore {
         && request.resource.data.createdAtMs is int
         && request.resource.data.expiresAtMs == request.resource.data.createdAtMs + 86400000;
       allow update: if signedIn()
-        && changed().hasOnly(['seenBy'])
-        && request.resource.data.seenBy is list
-        && request.resource.data.seenBy.hasAll(resource.data.get('seenBy', []))
-        && request.auth.uid in request.resource.data.seenBy
-        && !(request.auth.uid in resource.data.get('seenBy', []))
-        && request.resource.data.seenBy.size()
-          == resource.data.get('seenBy', []).size() + 1;
-      allow delete: if signedIn() && resource.data.authorUid == request.auth.uid;
-    }
-
-    match /closeFriendsStories/{storyId} {
-      function visibleToViewer(data) {
-        return signedIn()
-          && (data.authorUid == request.auth.uid
-            || request.auth.uid in data.get('visibleTo', []));
-      }
-      allow read: if visibleToViewer(resource.data);
-      allow create: if signedIn()
-        && request.resource.data.authorUid == request.auth.uid
-        && validCloseFriendsAudience(request.resource.data.visibleTo)
-        && request.resource.data.text is string
-        && request.resource.data.text.size() > 0
-        && request.resource.data.text.size() <= 280
-        && request.resource.data.createdAtMs is int
-        && request.resource.data.expiresAtMs
-          == request.resource.data.createdAtMs + 86400000;
-      allow update: if visibleToViewer(resource.data)
         && changed().hasOnly(['seenBy'])
         && request.resource.data.seenBy is list
         && request.resource.data.seenBy.hasAll(resource.data.get('seenBy', []))
@@ -456,27 +405,6 @@ service cloud.firestore {
         allow delete: if member() && mine();
       }
 
-      match /closeFriendsPosts/{postId} {
-        function member() {
-          return signedIn()
-            && request.auth.uid in get(
-              /databases/$(database)/documents/communities/$(id)
-            ).data.members;
-        }
-        function visibleToViewer(data) {
-          return member()
-            && (data.authorUid == request.auth.uid
-              || request.auth.uid in data.get('visibleTo', []))
-            && !userBlocks(data.authorUid, request.auth.uid);
-        }
-        allow read: if visibleToViewer(resource.data);
-        allow create: if member()
-          && request.resource.data.authorUid == request.auth.uid
-          && validCloseFriendsAudience(request.resource.data.visibleTo);
-        allow update: if visibleToViewer(resource.data)
-          && (reactionOnly() || ownEdit() || ownArchive() || pollVoteOnly());
-        allow delete: if member() && mine();
-      }
     }
   }
 }

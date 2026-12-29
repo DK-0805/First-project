@@ -879,17 +879,13 @@
     let scope = null; // community id, or null for the public feed
     const postCursors = new Map();
     const postCursorKey = (communityId) => communityId ? `community:${communityId}` : "public";
-    const path = (communityId = scope, closeFriendsOnly = false) => {
+    const path = (communityId = scope) => {
       const base = communityId
         ? ["communities", communityId]
         : [];
-      return [...base, closeFriendsOnly ? "closeFriendsPosts" : "posts"];
+      return [...base, "posts"];
     };
-    const ref = (id, communityId) => doc(
-      activeDb,
-      ...(communityId === undefined ? path(scope, id.startsWith("cf__")) : path(communityId, id.startsWith("cf__"))),
-      id
-    );
+    const ref = (id, communityId) => doc(activeDb, ...path(communityId), id);
     async function createNotification(uid, type, text, postId) {
       if (!uid || uid === activeAuth?.currentUser?.uid) return;
       const actor = activeAuth?.currentUser;
@@ -934,7 +930,7 @@
       setProfileListMembership(uid, field, value, active) {
         const supportedFields = new Set([
           "blockedUids", "mutedUids", "restrictedUids",
-          "closeFriendsUids", "mutedCommunityIds"
+          "mutedCommunityIds"
         ]);
         if (!supportedFields.has(field)) throw new Error("unsupported-profile-list");
         return updateDoc(doc(activeDb, "users", uid), {
@@ -1356,50 +1352,24 @@
       },
       subscribeStories(cb, onError) {
         const now = Date.now();
-        let publicStories = [];
-        let closeFriendsStories = [];
-        const publish = () => cb([...publicStories, ...closeFriendsStories]
-          .sort((left, right) => Number(right.createdAtMs || 0) - Number(left.createdAtMs || 0)));
-        const stopPublic = onSnapshot(query(
+        return onSnapshot(query(
           collection(activeDb, "stories"),
           where("expiresAtMs", ">", now),
           orderBy("expiresAtMs")
         ), (snap) => {
-          publicStories = snap.docs.map((item) => Object.assign({ id: item.id }, item.data()));
-          publish();
+          cb(snap.docs.map((item) => Object.assign({ id: item.id }, item.data()))
+            .sort((left, right) => Number(right.createdAtMs || 0) - Number(left.createdAtMs || 0)));
         }, onError);
-        const stopCloseFriends = onSnapshot(query(
-          collection(activeDb, "closeFriendsStories"),
-          where("visibleTo", "array-contains", activeAuth.currentUser.uid),
-          where("expiresAtMs", ">", now),
-          orderBy("expiresAtMs")
-        ), (snap) => {
-          closeFriendsStories = snap.docs.map((item) => Object.assign({ id: item.id }, item.data()));
-          publish();
-        }, onError);
-        return () => {
-          stopPublic();
-          stopCloseFriends();
-        };
       },
       async createStory(story) {
         if (!activeDb) throw new Error("firestore-not-connected");
-        const isCloseFriends = Array.isArray(story.visibleTo) && story.visibleTo.length > 0;
-        const storyCollection = collection(
-          activeDb,
-          isCloseFriends ? "closeFriendsStories" : "stories"
-        );
+        const storyCollection = collection(activeDb, "stories");
         const generatedId = doc(storyCollection).id;
-        const storyId = isCloseFriends ? `cf__${generatedId}` : generatedId;
-        await setDoc(doc(storyCollection, storyId), { seenBy: [], ...story, id: storyId });
+        await setDoc(doc(storyCollection, generatedId), { seenBy: [], ...story, id: generatedId });
       },
       async markStorySeen(storyId, uid) {
         if (!activeDb) throw new Error("firestore-not-connected");
-        const storyRef = doc(
-          activeDb,
-          storyId.startsWith("cf__") ? "closeFriendsStories" : "stories",
-          storyId
-        );
+        const storyRef = doc(activeDb, "stories", storyId);
         await runTransaction(activeDb, async (transaction) => {
           const snapshot = await transaction.get(storyRef);
           if (!snapshot.exists() || (snapshot.data().seenBy || []).includes(uid)) return;
@@ -1436,47 +1406,15 @@
       subscribePosts(onUpdate, onError, communityId = scope, pageSize = null) {
         if (!activeDb) return () => {};
         const baseKey = postCursorKey(communityId);
-        const privateKey = `${baseKey}#closeFriends`;
         const pageLimit = Number.isInteger(pageSize) && pageSize > 0 ? pageSize : null;
-        const buildQuery = (closeFriendsOnly) => {
-          const constraints = [];
-          if (closeFriendsOnly) {
-            constraints.push(where("visibleTo", "array-contains", activeAuth.currentUser.uid));
-          }
-          constraints.push(orderBy("createdAtMs", "desc"));
-          if (pageLimit) constraints.push(limit(pageLimit + 1));
-          return query(
-            collection(activeDb, ...path(communityId, closeFriendsOnly)),
-            ...constraints
-          );
-        };
-        let publicDocs = [];
-        let closeFriendsDocs = [];
-        let publicCache = true;
-        let closeFriendsCache = true;
-        let publicHasMore = false;
-        let closeFriendsHasMore = false;
-        let publicReady = false;
-        let closeFriendsReady = false;
-        const publish = () => {
-          if (!publicReady || !closeFriendsReady) return;
-          const docs = [...publicDocs, ...closeFriendsDocs].sort(
-            (left, right) => Number(right.createdAtMs || 0) - Number(left.createdAtMs || 0)
-          );
-          onUpdate(
-            docs,
-            docs.length === 0,
-            publicCache && closeFriendsCache,
-            publicHasMore || closeFriendsHasMore
-          );
-        };
-        const subscribe = (closeFriendsOnly, receive) => onSnapshot(
-          buildQuery(closeFriendsOnly),
+        const constraints = [orderBy("createdAtMs", "desc")];
+        if (pageLimit) constraints.push(limit(pageLimit + 1));
+        return onSnapshot(
+          query(collection(activeDb, ...path(communityId)), ...constraints),
           (snapshot) => {
-            const key = closeFriendsOnly ? privateKey : baseKey;
             if (pageLimit && snapshot.docs.length &&
-                !postCursors.has(key)) {
-              postCursors.set(key, snapshot.docs[Math.min(pageLimit, snapshot.docs.length) - 1]);
+                !postCursors.has(baseKey)) {
+              postCursors.set(baseKey, snapshot.docs[Math.min(pageLimit, snapshot.docs.length) - 1]);
             }
             const docs = (pageLimit ? snapshot.docs.slice(0, pageLimit) : snapshot.docs)
               .map((item) => Object.assign(
@@ -1484,55 +1422,33 @@
                 item.data(),
                 communityId ? { communityId } : {}
               ));
-            receive(docs, snapshot.metadata && snapshot.metadata.fromCache,
-              Boolean(pageLimit && snapshot.docs.length > pageLimit));
-            publish();
+            onUpdate(
+              docs,
+              docs.length === 0,
+              Boolean(snapshot.metadata && snapshot.metadata.fromCache),
+              Boolean(pageLimit && snapshot.docs.length > pageLimit)
+            );
           },
           onError
         );
-        const stopPublic = subscribe(false, (docs, fromCache, hasMore) => {
-          publicDocs = docs;
-          publicCache = fromCache;
-          publicHasMore = hasMore;
-          publicReady = true;
-        });
-        const stopCloseFriends = subscribe(true, (docs, fromCache, hasMore) => {
-          closeFriendsDocs = docs;
-          closeFriendsCache = fromCache;
-          closeFriendsHasMore = hasMore;
-          closeFriendsReady = true;
-        });
-        return () => {
-          stopPublic();
-          stopCloseFriends();
-        };
       },
       async loadMorePosts(communityIds, pageSize) {
         if (!activeDb) throw new Error("firestore-not-connected");
-        return Promise.all(communityIds.flatMap((communityId) =>
-          [false, true].map(async (closeFriendsOnly) => {
+        return Promise.all(communityIds.map(async (communityId) => {
             const baseKey = postCursorKey(communityId);
-            const key = closeFriendsOnly ? `${baseKey}#closeFriends` : baseKey;
-            const cursor = postCursors.get(key);
-            const emptyPage = { key, communityId, docs: [], hasMore: false };
+            const cursor = postCursors.get(baseKey);
+            const emptyPage = { key: baseKey, communityId, docs: [], hasMore: false };
             if (!cursor) return emptyPage;
-            const constraints = [];
-            if (closeFriendsOnly) {
-              constraints.push(where("visibleTo", "array-contains", activeAuth.currentUser.uid));
-            }
-            constraints.push(
+            const snapshot = await getDocs(query(
+              collection(activeDb, ...path(communityId)),
               orderBy("createdAtMs", "desc"),
               startAfter(cursor),
               limit(pageSize + 1)
-            );
-            const snapshot = await getDocs(query(
-              collection(activeDb, ...path(communityId, closeFriendsOnly)),
-              ...constraints
             ));
             const consumed = snapshot.docs.slice(0, pageSize);
-            if (consumed.length) postCursors.set(key, consumed[consumed.length - 1]);
+            if (consumed.length) postCursors.set(baseKey, consumed[consumed.length - 1]);
             return {
-              key,
+              key: baseKey,
               communityId,
               docs: consumed.map((item) => Object.assign(
                 { id: item.id },
@@ -1541,8 +1457,7 @@
               )),
               hasMore: snapshot.docs.length > pageSize
             };
-          })
-        ));
+        }));
       },
       async setPost(post) {
         if (!activeDb) throw new Error("firestore-not-connected");
