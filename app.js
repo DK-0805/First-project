@@ -2472,14 +2472,23 @@
       .filter((item) => item.authorUid === uid && item.expiresAtMs > Date.now())
       .sort((a, b) => b.createdAtMs - a.createdAtMs)[0];
     if (!story) return;
+    const viewerUid = state.currentUser.uid;
     if (!Array.isArray(story.seenBy)) story.seenBy = [];
-    if (!story.seenBy.includes(state.currentUser.uid)) {
-      story.seenBy = [...story.seenBy, state.currentUser.uid];
+    if (story.authorUid !== viewerUid && !story.seenBy.includes(viewerUid)) {
+      const previousSeenBy = [...story.seenBy];
+      story.seenBy = [...story.seenBy, viewerUid];
       renderDashboard();
-      window.CHATLEDGER_FIRESTORE.markStorySeen(story.id, state.currentUser.uid)
+      window.CHATLEDGER_FIRESTORE.markStorySeen(story.id, viewerUid)
         .catch((err) => {
           console.error("[ChatLedger] Could not mark story seen:", err);
-          showToast("Story opened, but seen status could not be saved.");
+          const currentStory = state.stories.find((item) => item.id === story.id);
+          const currentSeenBy = currentStory?.seenBy || story.seenBy;
+          if (!currentSeenBy.includes(viewerUid)) {
+            if (currentStory) currentStory.seenBy = previousSeenBy;
+            else story.seenBy = previousSeenBy;
+            renderDashboard();
+          }
+          showToast("Story opened, but seen status could not be saved: " + ((err && (err.code || err.message)) || "error"));
         });
     }
     closeOverlay();
@@ -2524,6 +2533,7 @@
     smile: '<circle cx="12" cy="12" r="9"/><path d="M8 14c2 3 6 3 8 0M9 9h.01M15 9h.01"/>',
     bolt: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/>',
+    logout: '<path d="M10 17l5-5-5-5M15 12H3"/><path d="M12 3h6a2 2 0 012 2v14a2 2 0 01-2 2h-6"/>',
   };
   function icon(name, fill = "none") {
     return `<svg width="1.15em" height="1.15em" viewBox="0 0 24 24" fill="${fill}" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-0.2em;flex:none">${ICONS[name]}</svg>`;
@@ -2989,26 +2999,30 @@
           </div>` : ""}
 
           <div class="format-toolbar">
-            <div class="format-btn-group">
-              <button type="button" class="format-btn" data-fmt="bold" title="Bold (**text**)">B</button>
-              <button type="button" class="format-btn" data-fmt="italic" title="Italic (*text*)" style="font-style:italic;">I</button>
-              <button type="button" class="format-btn" data-fmt="strike" title="Strikethrough (~~text~~)" style="text-decoration:line-through;">S</button>
-              <button type="button" class="format-btn mono ${state.composerCodeMode ? "active" : ""}" data-fmt="code" title="Inline Code (\`code\`)">&lt;/&gt;</button>
-              <button type="button" class="format-btn" data-fmt="list" title="Bullet List (- item)">• List</button>
-              <button type="button" class="format-btn" data-fmt="quote" title="Quote (> text)">❝</button>
-              <button type="button" class="format-btn ${state.emojiOpen ? "active" : ""}" id="toggleEmojiBtn" title="Insert Emoji">${icon("smile")} Emoji</button>
-              <button type="button" class="format-btn" id="attachMediaBtn" title="Firebase Storage setup is required" disabled>${icon("image")} Media</button>
-              <button type="button" class="format-btn" id="takePhotoBtn" title="Firebase Storage setup is required" disabled>${icon("camera")} Camera</button>
-              <button type="button" class="format-btn" id="attachGifBtn" title="Firebase Storage setup is required" disabled>GIF</button>
-              <button type="button" class="format-btn" id="attachStickerBtn" title="Firebase Storage setup is required" disabled>Sticker</button>
-              <button type="button" class="format-btn ${state.composerPoll ? "active" : ""}" id="togglePollBtn" title="Add a poll">Poll</button>
+            <div class="composer-tool-groups">
+              <div class="format-btn-group" aria-label="Text formatting">
+                <button type="button" class="format-btn" data-fmt="bold" title="Bold (**text**)">B</button>
+                <button type="button" class="format-btn" data-fmt="italic" title="Italic (*text*)" style="font-style:italic;">I</button>
+                <button type="button" class="format-btn" data-fmt="strike" title="Strikethrough (~~text~~)" style="text-decoration:line-through;">S</button>
+                <button type="button" class="format-btn mono ${state.composerCodeMode ? "active" : ""}" data-fmt="code" title="Inline Code (\`code\`)">&lt;/&gt;</button>
+                <button type="button" class="format-btn" data-fmt="list" title="Bullet List (- item)">• List</button>
+                <button type="button" class="format-btn" data-fmt="quote" title="Quote (> text)">❝</button>
+              </div>
+              <div class="format-btn-group" aria-label="Add content">
+                <button type="button" class="format-btn ${state.emojiOpen ? "active" : ""}" id="toggleEmojiBtn" title="Insert Emoji">${icon("smile")} Emoji</button>
+                <button type="button" class="format-btn" id="attachMediaBtn" title="Firebase Storage setup is required" disabled>${icon("image")} Media</button>
+                <button type="button" class="format-btn" id="takePhotoBtn" title="Firebase Storage setup is required" disabled>${icon("camera")} Camera</button>
+                <button type="button" class="format-btn" id="attachGifBtn" title="Firebase Storage setup is required" disabled>GIF</button>
+                <button type="button" class="format-btn" id="attachStickerBtn" title="Firebase Storage setup is required" disabled>Sticker</button>
+                <button type="button" class="format-btn ${state.composerPoll ? "active" : ""}" id="togglePollBtn" title="Add a poll">Poll</button>
+              </div>
             </div>
 
-            <div style="display:flex; align-items:center; gap:10px;">
+            <div class="composer-toolbar-actions">
               <span id="composerCharCount" class="mono" style="font-size:11.5px; color:var(--ink-muted);">${state.composerText.length} / 600</span>
               <button type="button" class="btn btn-primary btn-sm" id="publishPostBtn">Post Thread</button>
             </div>
-            <div style="font-size:12px;color:var(--ink-muted);margin-top:7px;">Photo and video posts are paused because Firebase Storage requires project setup. Text posts and polls still work.</div>
+            <div class="composer-storage-note">${icon("lock")}<span>Photo and video posts are paused because Firebase Storage requires project setup. Text posts and polls still work.</span></div>
 
             <div class="emoji-popover ${state.emojiOpen ? "open" : ""}" id="emojiPopover">
               <div class="emoji-cat-tabs">
@@ -3166,7 +3180,9 @@
               <span class="dash-nav-left">${icon("user")}</span>
             </button>
             <hr style="border:none; border-top:1px solid var(--border-light); margin:6px 0;" />
-            <button type="button" class="btn btn-signout btn-sm" id="dashSidebarSignOutBtn" style="justify-content:flex-start;">Sign out</button>
+            <button type="button" class="dash-nav-btn dash-sidebar-signout" id="dashSidebarSignOutBtn" title="Sign out" aria-label="Sign out">
+              <span class="dash-nav-left">${icon("logout")}</span>
+            </button>
           </aside>
 
           <!-- Center Threads Feed Column -->

@@ -1066,19 +1066,8 @@
         const participants = [currentUser.uid, otherUser.uid].sort();
         const conversationId = `${participants[0]}__${participants[1]}`;
         const conversation = doc(activeDb, "conversations", conversationId);
-        await runTransaction(activeDb, async (tx) => {
-          const existing = await tx.get(conversation);
-          if (existing.exists()) {
-            const existingParticipants = existing.data()?.participants || [];
-            if (existingParticipants.length !== 2 ||
-                !existingParticipants.includes(currentUser.uid) ||
-                !existingParticipants.includes(otherUser.uid)) {
-              throw new Error("invalid-conversation-record");
-            }
-            return;
-          }
-          const now = Date.now();
-          tx.set(conversation, {
+        const now = Date.now();
+        const initialData = {
             participants,
             participantNames: {
               [currentUser.uid]: currentUser.displayName || "Member",
@@ -1096,8 +1085,20 @@
             lastSenderUid: "",
             unreadCounts: { [currentUser.uid]: 0, [otherUser.uid]: 0 },
             lastReadAtMs: { [currentUser.uid]: now, [otherUser.uid]: now }
-          });
-        });
+          };
+        try {
+          await setDoc(conversation, initialData);
+        } catch (writeError) {
+          if (writeError?.code !== "permission-denied") throw writeError;
+          const existing = await getDoc(conversation);
+          if (!existing.exists()) throw writeError;
+          const existingParticipants = existing.data()?.participants || [];
+          if (existingParticipants.length !== 2 ||
+              !existingParticipants.includes(currentUser.uid) ||
+              !existingParticipants.includes(otherUser.uid)) {
+            throw new Error("invalid-conversation-record");
+          }
+        }
         return conversationId;
       },
       async sendDirectMessage(conversationId, sender, text) {
