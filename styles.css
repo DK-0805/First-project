@@ -2425,6 +2425,81 @@ button {
   background: var(--bg-surface);
 }
 
+.composer-edit-area {
+  position: relative;
+}
+
+.mention-suggestions {
+  position: absolute;
+  z-index: 35;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-lg);
+}
+
+.mention-suggestions[hidden] {
+  display: none;
+}
+
+.mention-suggestion {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.mention-suggestion:hover,
+.mention-suggestion.active {
+  background: var(--bg-elevated);
+}
+
+.mention-suggestion:disabled {
+  cursor: not-allowed;
+  opacity: 0.62;
+}
+
+.mention-suggestion .user-avatar {
+  width: 34px;
+  height: 34px;
+}
+
+.mention-suggestion-copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.mention-suggestion-copy strong,
+.mention-suggestion-copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mention-suggestion-copy small,
+.mention-suggestions-empty {
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+
+.mention-suggestions-empty {
+  padding: 12px;
+}
+
 .composer-preview-box {
   min-height: 86px;
   border: 1px dashed var(--border-strong);

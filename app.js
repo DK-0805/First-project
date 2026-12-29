@@ -84,6 +84,8 @@
     postsMode: "local",
     firestoreError: ""
   };
+  let activeMentionProfiles = [];
+  let activeMentionIndex = -1;
 
   function showToast(msg, actionLabel, action) {
     const el = document.getElementById("toast");
@@ -1444,7 +1446,11 @@
       if (!state.peopleUnsubscribe && bridge.subscribeUsers) {
         state.peopleUnsubscribe = bridge.subscribeUsers((people) => {
           state.people = people;
-          if (state.activeView === "dashboard" && !state.showProfileEditor) renderDashboard();
+          if (state.activeView === "dashboard" && !state.showProfileEditor) {
+            const editor = document.getElementById("postComposerInput");
+            if (editor && document.activeElement === editor) updateMentionSuggestions(editor);
+            else renderDashboard();
+          }
         }, (err) => {
           console.error("[ChatLedger] Could not load community members:", err);
           if (!state.peopleErrorShown) showToast("People suggestions could not load.");
@@ -1955,6 +1961,107 @@
       return inner;
     };
     return Array.from(root.childNodes).map(walk).join("").replace(/\n{2,}(?=- |> )/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
+
+  function composerMentionContext(editor) {
+    const selection = window.getSelection();
+    const node = selection && selection.anchorNode;
+    if (!selection || !selection.isCollapsed || !node ||
+        node.nodeType !== Node.TEXT_NODE || !editor.contains(node)) return null;
+    const cursorOffset = Math.min(selection.anchorOffset, node.textContent.length);
+    const prefix = node.textContent.slice(0, cursorOffset);
+    const match = prefix.match(/(^|[\s(])@([A-Za-z0-9._]{0,24})$/);
+    if (!match) return null;
+    return {
+      node,
+      cursorOffset,
+      startOffset: cursorOffset - match[0].length + match[1].length,
+      query: match[2].toLowerCase()
+    };
+  }
+
+  function setMentionSelection(index) {
+    activeMentionIndex = index;
+    const panel = document.getElementById("composerMentionSuggestions");
+    if (!panel) return;
+    panel.querySelectorAll("[data-mention-suggestion]").forEach((button) => {
+      const selected = Number(button.dataset.mentionSuggestion) === index;
+      button.classList.toggle("active", selected);
+      button.setAttribute("aria-selected", String(selected));
+      if (selected) button.scrollIntoView({ block: "nearest" });
+    });
+  }
+
+  function insertMentionSuggestion(editor, index) {
+    const person = activeMentionProfiles[index];
+    const context = composerMentionContext(editor);
+    const username = (person?.username || "").toLowerCase();
+    if (!context || !/^[a-z0-9._]{3,24}$/.test(username)) return;
+    const range = document.createRange();
+    range.setStart(context.node, context.startOffset);
+    range.setEnd(context.node, context.cursorOffset);
+    range.deleteContents();
+    const mentionText = document.createTextNode(`@${username} `);
+    range.insertNode(mentionText);
+    range.setStartAfter(mentionText);
+    range.collapse(true);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    editor.focus();
+    state.composerText = toMarkdown(editor);
+    updateComposerCount();
+    const panel = document.getElementById("composerMentionSuggestions");
+    if (panel) {
+      panel.hidden = true;
+      panel.innerHTML = "";
+    }
+    activeMentionProfiles = [];
+    activeMentionIndex = -1;
+  }
+
+  function updateMentionSuggestions(editor) {
+    const panel = document.getElementById("composerMentionSuggestions");
+    if (!panel) return;
+    const context = composerMentionContext(editor);
+    if (!context) {
+      panel.hidden = true;
+      panel.innerHTML = "";
+      activeMentionProfiles = [];
+      activeMentionIndex = -1;
+      return;
+    }
+    const communityMembers = state.community?.members;
+    const query = context.query;
+    activeMentionProfiles = (state.people || [])
+      .filter((person) => !communityMembers || communityMembers.includes(person.uid))
+      .filter((person) => {
+        const name = (person.displayName || "").toLowerCase();
+        const username = (person.username || "").toLowerCase();
+        return !query || name.includes(query) || username.includes(query);
+      })
+      .sort((a, b) => (a.displayName || "").localeCompare(b.displayName || ""));
+    activeMentionIndex = activeMentionProfiles.findIndex((person) =>
+      /^[a-z0-9._]{3,24}$/.test((person.username || "").toLowerCase())
+    );
+    panel.innerHTML = activeMentionProfiles.length
+      ? activeMentionProfiles.map((person, index) => {
+          const username = (person.username || "").toLowerCase();
+          const mentionable = /^[a-z0-9._]{3,24}$/.test(username);
+          const name = person.displayName || "ChatLedger member";
+          return `<button type="button" class="mention-suggestion ${index === activeMentionIndex ? "active" : ""}" data-mention-suggestion="${index}" role="option" aria-selected="${index === activeMentionIndex}" ${mentionable ? "" : "disabled"}>
+            <span class="user-avatar">${renderAvatar(name, person.photoURL || "")}</span>
+            <span class="mention-suggestion-copy"><strong>${escapeHtml(name)}</strong><small>${mentionable ? `@${escapeHtml(username)}` : "Set a username to be mentionable"}</small></span>
+          </button>`;
+        }).join("")
+      : '<div class="mention-suggestions-empty">No matching members</div>';
+    panel.hidden = false;
+    panel.querySelectorAll("[data-mention-suggestion]").forEach((button) => {
+      button.addEventListener("mousedown", (event) => event.preventDefault());
+      button.addEventListener("click", () =>
+        insertMentionSuggestion(editor, Number(button.dataset.mentionSuggestion))
+      );
+    });
   }
 
   function formatRelativeTime(ms) {
@@ -2985,7 +3092,10 @@
 
           ${state.composerPreview
             ? `<div class="composer-preview-box post-body">${state.composerText.trim() ? formatPostHtml(state.composerText) : '<span style="color:var(--ink-muted);">Nothing to preview yet...</span>'}${state.composerMedia.length ? `<div style="display:flex;gap:8px;overflow-x:auto;margin-top:12px;">${state.composerMedia.map((item) => item.file.type.startsWith("video/") ? `<video src="${escapeHtml(item.previewUrl)}" controls style="max-width:180px;max-height:150px;border-radius:10px;"></video>` : `<img src="${escapeHtml(item.previewUrl)}" alt="Attachment preview" style="max-width:180px;max-height:150px;object-fit:cover;border-radius:10px;">`).join("")}</div>` : ""}${state.composerPoll ? `<div style="border:1px solid var(--border-light);border-radius:12px;padding:12px;margin-top:12px;"><strong>${escapeHtml(state.composerPollQuestion || "Poll question")}</strong>${state.composerPollOptions.filter(Boolean).map((option) => `<div style="padding:8px;border:1px solid var(--border-light);border-radius:8px;margin-top:6px;">${escapeHtml(option || "Option")}</div>`).join("")}</div>` : ""}</div>`
-            : `<div id="postComposerInput" class="composer-textarea post-body" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="Start a thread...">${state.composerText ? formatPostHtml(state.composerText) : ""}</div>`
+            : `<div class="composer-edit-area">
+              <div id="postComposerInput" class="composer-textarea post-body" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="Start a thread...">${state.composerText ? formatPostHtml(state.composerText) : ""}</div>
+              <div id="composerMentionSuggestions" class="mention-suggestions" role="listbox" aria-label="Mention suggestions" hidden></div>
+            </div>`
           }
           <input type="file" id="composerMediaInput" accept="image/*,video/*" multiple hidden disabled>
           <input type="file" id="composerCameraInput" accept="image/*" capture="environment" hidden disabled>
@@ -3620,8 +3730,48 @@
       composerIn.addEventListener("input", (e) => {
         state.composerText = toMarkdown(e.currentTarget);
         updateComposerCount();
+        updateMentionSuggestions(composerIn);
+      });
+      composerIn.addEventListener("click", () => updateMentionSuggestions(composerIn));
+      composerIn.addEventListener("keyup", (event) => {
+        if (!["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(event.key)) {
+          updateMentionSuggestions(composerIn);
+        }
+      });
+      composerIn.addEventListener("blur", () => {
+        window.setTimeout(() => {
+          if (document.activeElement !== composerIn) {
+            const panel = document.getElementById("composerMentionSuggestions");
+            if (panel) panel.hidden = true;
+          }
+        }, 0);
       });
       composerIn.addEventListener("keydown", (e) => {
+        const mentionPanel = document.getElementById("composerMentionSuggestions");
+        if (mentionPanel && !mentionPanel.hidden) {
+          const mentionable = activeMentionProfiles
+            .map((person, index) => ({ person, index }))
+            .filter(({ person }) => /^[a-z0-9._]{3,24}$/.test((person.username || "").toLowerCase()));
+          if ((e.key === "ArrowDown" || e.key === "ArrowUp") && mentionable.length) {
+            e.preventDefault();
+            const currentPosition = mentionable.findIndex(({ index }) => index === activeMentionIndex);
+            const nextPosition = e.key === "ArrowDown"
+              ? (currentPosition + 1 + mentionable.length) % mentionable.length
+              : (currentPosition - 1 + mentionable.length) % mentionable.length;
+            setMentionSelection(mentionable[nextPosition].index);
+            return;
+          }
+          if (e.key === "Enter" && !e.shiftKey && activeMentionIndex >= 0) {
+            e.preventDefault();
+            insertMentionSuggestion(composerIn, activeMentionIndex);
+            return;
+          }
+          if (e.key === "Escape") {
+            e.preventDefault();
+            mentionPanel.hidden = true;
+            return;
+          }
+        }
         if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
           e.preventDefault();
           publishCommunityPost();
