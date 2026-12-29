@@ -1187,7 +1187,16 @@
       async createStory(story) {
         if (!activeDb) throw new Error("firestore-not-connected");
         const storyRef = doc(collection(activeDb, "stories"));
-        await setDoc(storyRef, { ...story, id: storyRef.id });
+        await setDoc(storyRef, { seenBy: [], ...story, id: storyRef.id });
+      },
+      async markStorySeen(storyId, uid) {
+        if (!activeDb) throw new Error("firestore-not-connected");
+        const storyRef = doc(activeDb, "stories", storyId);
+        await runTransaction(activeDb, async (transaction) => {
+          const snapshot = await transaction.get(storyRef);
+          if (!snapshot.exists() || (snapshot.data().seenBy || []).includes(uid)) return;
+          transaction.update(storyRef, { seenBy: arrayUnion(uid) });
+        });
       },
       async toggleCommentLike(postId, commentId, uid, communityId) {
         let didLike = false;

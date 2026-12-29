@@ -1057,6 +1057,7 @@
   const postOlderCollections = new Map();
   const postCollectionHasMore = new Map();
   const postCollectionHasLoadedMore = new Map();
+  const recentlyPublishedPostKeys = new Set();
   let activePostPageSize;
   const FEED_PAGE_SIZE = 20;
   let storiesUnsubscribe = null;
@@ -1118,7 +1119,11 @@
         initFirebaseAuth._bound = true;
         firebase.auth().onAuthStateChanged((user) => {
           const wasSignedIn = Boolean(state.currentUser);
+          const previousUid = state.currentUser && state.currentUser.uid;
           state.currentUser = user || null;
+          if (previousUid && user && previousUid !== user.uid) {
+            recentlyPublishedPostKeys.clear();
+          }
           syncAuthUI();
           if (user) {
             subscribeCommunityPosts();
@@ -1126,6 +1131,7 @@
               renderDashboard();
             }
           } else {
+            recentlyPublishedPostKeys.clear();
             stopPostSubscriptions();
             if (conversationsUnsubscribe) {
               conversationsUnsubscribe();
@@ -1550,11 +1556,8 @@
       conversationId,
       (messages) => {
         state.conversationMessages = messages;
-        const latest = messages[messages.length - 1];
-        if (latest && latest.senderUid !== state.currentUser.uid) {
-          window.CHATLEDGER_FIRESTORE.markConversationRead(conversationId, state.currentUser.uid)
-            .catch((err) => console.error("[ChatLedger] Could not update read state:", err));
-        }
+        window.CHATLEDGER_FIRESTORE.markConversationRead(conversationId, state.currentUser.uid)
+          .catch((err) => console.error("[ChatLedger] Could not update read state:", err));
         if (state.activeView === "dashboard") renderDashboard();
       },
       (err) => {
@@ -1565,6 +1568,28 @@
     state.dashTab = "messages";
     state.profileUid = null;
     renderDashboard();
+  }
+  function showMessageInbox() {
+    if (conversationMessagesUnsubscribe) conversationMessagesUnsubscribe();
+    conversationMessagesUnsubscribe = null;
+    state.activeConversationId = null;
+    state.activeConversationUser = null;
+    state.conversationMessages = [];
+    renderDashboard();
+  }
+  function markActivityNotificationsRead(tab) {
+    const bridge = window.CHATLEDGER_FIRESTORE;
+    if (!bridge || !bridge.markNotificationRead) return;
+    const visible = state.notifications.filter((item) =>
+      !item.read && (tab !== "mentions" || item.type === "mention")
+    );
+    for (const item of visible) {
+      bridge.markNotificationRead(state.currentUser.uid, item.id)
+        .catch((err) => {
+          console.error("[ChatLedger] Could not mark notification read:", err);
+          showToast("Could not mark notification read: " + ((err && (err.code || err.message)) || "error"));
+        });
+    }
   }
   async function openDirectConversation(uid) {
     const user = state.currentUser;
@@ -2131,6 +2156,7 @@
     state.composerCodeMode = false;
     state.emojiOpen = false;
     state.posts = [newPost, ...state.posts.filter((post) => post.id !== newPost.id)];
+    recentlyPublishedPostKeys.add(`${newPost.communityId || "posts"}/${newPost.id}`);
     state.animatedPostId = newPost.id;
     saveLocalPosts(state.posts);
     renderDashboard();
@@ -2280,7 +2306,8 @@
           authorPhoto: user.photoURL || "",
           text,
           createdAtMs,
-          expiresAtMs: createdAtMs + 24 * 60 * 60 * 1000
+          expiresAtMs: createdAtMs + 24 * 60 * 60 * 1000,
+          seenBy: []
         });
         closeOverlay();
         refreshStoriesSubscription();
@@ -2301,6 +2328,16 @@
       .filter((item) => item.authorUid === uid && item.expiresAtMs > Date.now())
       .sort((a, b) => b.createdAtMs - a.createdAtMs)[0];
     if (!story) return;
+    if (!Array.isArray(story.seenBy)) story.seenBy = [];
+    if (!story.seenBy.includes(state.currentUser.uid)) {
+      story.seenBy = [...story.seenBy, state.currentUser.uid];
+      renderDashboard();
+      window.CHATLEDGER_FIRESTORE.markStorySeen(story.id, state.currentUser.uid)
+        .catch((err) => {
+          console.error("[ChatLedger] Could not mark story seen:", err);
+          showToast("Story opened, but seen status could not be saved.");
+        });
+    }
     closeOverlay();
     const overlay = document.createElement("div");
     overlay.className = "ovl";
@@ -2327,6 +2364,7 @@
 
   const ICONS = {
     home: '<path d="M3 11l9-8 9 8M5 10v10h14V10"/>',
+    back: '<path d="M15 18l-6-6 6-6M9 12h12"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.9l.1.1-1.6 1.6-.1-.1a1.7 1.7 0 00-1.9-.3 1.7 1.7 0 00-1 1.5v.3h-2.3v-.3a1.7 1.7 0 00-1-1.5 1.7 1.7 0 00-1.9.3l-.1.1-1.6-1.6.1-.1a1.7 1.7 0 00.3-1.9 1.7 1.7 0 00-1.5-1H5v-2.3h.3a1.7 1.7 0 001.5-1 1.7 1.7 0 00-.3-1.9l-.1-.1L8 7.1l.1.1a1.7 1.7 0 001.9.3 1.7 1.7 0 001-1.5v-.3h2.3V6a1.7 1.7 0 001 1.5 1.7 1.7 0 001.9-.3l.1-.1 1.6 1.6-.1.1a1.7 1.7 0 00-.3 1.9 1.7 1.7 0 001.5 1h.3V14h-.3a1.7 1.7 0 00-1.5 1z"/>',
     bookmark: '<path d="M6 3h12v18l-6-4-6 4z"/>',
@@ -2424,7 +2462,10 @@
       visiblePosts = visiblePosts.filter((post) => !(post.archivedBy || []).includes(post.authorUid));
     }
     if (state.dashTab === "feed" && !state.community) {
-      visiblePosts = visiblePosts.filter((post) => post.authorUid !== user.uid);
+      visiblePosts = visiblePosts.filter(
+        (post) => post.authorUid !== user.uid ||
+          recentlyPublishedPostKeys.has(`${post.communityId || "posts"}/${post.id}`)
+      );
     }
     if (
       state.dashTab === "feed" &&
@@ -2635,7 +2676,7 @@
       `${person.displayName || ""} ${person.username || ""}`.toLowerCase().includes(messageSearchQuery)
     );
     const messageHtml = state.dashTab === "messages" ? `
-      <section class="messages-workspace" aria-label="Direct messages">
+      <section class="messages-workspace ${activePerson ? "has-active-thread" : ""}" aria-label="Direct messages">
        <aside class="messages-inbox">
          <div class="messages-inbox-heading">
            <h3>Inbox</h3>
@@ -2676,6 +2717,7 @@
        <section class="message-thread-pane">
          ${activePerson ? `
            <header class="message-thread-header">
+             <button type="button" class="message-back-inbox btn btn-ghost btn-sm" data-message-inbox-back aria-label="Back to inbox">${icon("back")} Inbox</button>
              <button type="button" class="user-avatar clickable" data-open-profile="${escapeHtml(activePerson.uid)}">${renderAvatar(activePerson.displayName, activePerson.photoURL)}</button>
              <div><strong>${escapeHtml(activePerson.displayName || "Member")}</strong><small>Private conversation</small></div>
            </header>
@@ -2719,23 +2761,37 @@
       if (story.expiresAtMs > Date.now()) storiesByAuthor.set(story.authorUid, story);
     }
     const ownStory = storiesByAuthor.get(user.uid);
+    const newStories = [...storiesByAuthor.values()]
+      .filter((story) => story.authorUid !== user.uid &&
+        !(story.seenBy || []).includes(user.uid));
+    const seenStories = [...storiesByAuthor.values()]
+      .filter((story) => story.authorUid !== user.uid &&
+        (story.seenBy || []).includes(user.uid));
     const storiesHtml = state.dashTab === "feed" && !state.community ? `
       <section class="story-strip" aria-label="Stories">
-        <div class="story-list">
-          <div class="story-card">
-            ${ownStory ? `<button type="button" class="story-view" data-story-user="${escapeHtml(user.uid)}" aria-label="View your story">` : '<div class="story-view">'}
-              <span class="story-avatar-ring"><span class="user-avatar">${renderAvatar(user.displayName || "Member", user.photoURL || "")}</span></span>
-              <span class="story-name">Your story</span>
-            ${ownStory ? "</button>" : "</div>"}
-            <button type="button" class="story-add" data-story-compose aria-label="Create a story">+</button>
-          </div>
-          ${[...storiesByAuthor.values()]
-            .filter((story) => story.authorUid !== user.uid)
-            .map((story) => `<button type="button" class="story-view story-card" data-story-user="${escapeHtml(story.authorUid)}" aria-label="View ${escapeHtml(story.authorName)}’s story">
+        <div class="story-group">
+          <strong class="story-group-label">Stories</strong>
+          <div class="story-list">
+            <div class="story-card">
+              ${ownStory ? `<button type="button" class="story-view" data-story-user="${escapeHtml(user.uid)}" aria-label="View your story">` : '<div class="story-view">'}
+                <span class="story-avatar-ring"><span class="user-avatar">${renderAvatar(user.displayName || "Member", user.photoURL || "")}</span></span>
+                <span class="story-name">Your story</span>
+              ${ownStory ? "</button>" : "</div>"}
+              <button type="button" class="story-add" data-story-compose aria-label="Create a story">+</button>
+            </div>
+            ${newStories.map((story) => `<button type="button" class="story-view story-card" data-story-user="${escapeHtml(story.authorUid)}" aria-label="View ${escapeHtml(story.authorName)}’s story">
               <span class="story-avatar-ring"><span class="user-avatar">${renderAvatar(story.authorName || "Member", story.authorPhoto || "")}</span></span>
               <span class="story-name">${escapeHtml(story.authorName || "Member")}</span>
             </button>`).join("")}
+          </div>
         </div>
+        ${seenStories.length ? `<div class="story-group">
+          <strong class="story-group-label">Seen</strong>
+          <div class="story-list">${seenStories.map((story) => `<button type="button" class="story-view story-card seen" data-story-user="${escapeHtml(story.authorUid)}" aria-label="View ${escapeHtml(story.authorName)}’s seen story">
+            <span class="story-avatar-ring"><span class="user-avatar">${renderAvatar(story.authorName || "Member", story.authorPhoto || "")}</span></span>
+            <span class="story-name">${escapeHtml(story.authorName || "Member")}</span>
+          </button>`).join("")}</div>
+        </div>` : ""}
       </section>` : "";
 
     const composerHtml = (state.dashTab === "feed") ? `
@@ -2940,7 +2996,7 @@
             <button type="button" class="dash-nav-btn" data-compose-nav title="Post" aria-label="Post"><span class="dash-nav-left">${icon("plus")}</span></button>
             <button type="button" class="dash-nav-btn ${state.dashTab === "activity" ? "active" : ""}" data-dash-tab="activity" title="Activity" aria-label="Activity">
               <span class="dash-nav-left">${icon("heart")}</span>
-              ${state.notifications.some((item) => !item.read) || state.followRequests.length ? '<span class="dash-nav-dot" aria-label="Unread activity"></span>' : ""}
+              ${state.notifications.some((item) => !item.read) ? '<span class="dash-nav-dot" aria-label="Unread activity"></span>' : ""}
             </button>
             <button type="button" class="dash-nav-btn ${state.dashTab === "profile" ? "active" : ""}" data-dash-tab="profile" title="Profile" aria-label="Profile">
               <span class="dash-nav-left">${icon("user")}</span>
@@ -3037,6 +3093,7 @@
     container.querySelectorAll("[data-open-profile]").forEach((el) => el.addEventListener("click", () => openProfile(el.dataset.openProfile)));
     container.querySelectorAll("[data-message-user]").forEach((el) => el.addEventListener("click", () => openDirectConversation(el.dataset.messageUser)));
     container.querySelectorAll("[data-open-conversation]").forEach((el) => el.addEventListener("click", () => selectConversation(el.dataset.openConversation)));
+    container.querySelectorAll("[data-message-inbox-back]").forEach((el) => el.addEventListener("click", showMessageInbox));
     container.querySelectorAll("[data-message-filter]").forEach((el) => el.addEventListener("click", () => {
       state.messageFilter = el.dataset.messageFilter;
       renderDashboard();
@@ -3118,6 +3175,9 @@
     }));
     container.querySelectorAll("[data-activity-tab]").forEach((el) => el.addEventListener("click", () => {
       state.activityTab = el.dataset.activityTab;
+      if (state.activityTab === "notifications" || state.activityTab === "mentions") {
+        markActivityNotificationsRead(state.activityTab);
+      }
       renderDashboard();
     }));
     container.querySelectorAll("[data-approve-request]").forEach((el) => el.addEventListener("click", async () => {
