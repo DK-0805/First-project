@@ -264,12 +264,76 @@ service cloud.firestore {
     }
 
     match /communities/{id} {
+      function communityAdmins(data) {
+        return data.get('adminUids', [data.ownerUid]).toSet();
+      }
+      function communityAdmin() {
+        return signedIn()
+          && request.auth.uid in resource.data.members
+          && (request.auth.uid == resource.data.ownerUid
+            || request.auth.uid in communityAdmins(resource.data));
+      }
+      function selfMembershipChange() {
+        let added = request.resource.data.members.toSet()
+          .difference(resource.data.members.toSet());
+        let removed = resource.data.members.toSet()
+          .difference(request.resource.data.members.toSet());
+        let currentAdmins = communityAdmins(resource.data);
+        let nextAdmins = communityAdmins(request.resource.data);
+        return signedIn()
+          && changed().hasOnly(['members', 'adminUids'])
+          && added.hasOnly([request.auth.uid])
+          && removed.hasOnly([request.auth.uid])
+          && !(resource.data.ownerUid in removed)
+          && currentAdmins.difference(nextAdmins).hasOnly([request.auth.uid])
+          && nextAdmins.difference(currentAdmins).size() == 0
+          && request.resource.data.members.toSet().hasAll(nextAdmins);
+      }
+      function communityDetailsChange() {
+        return communityAdmin()
+          && changed().hasOnly(['name', 'description'])
+          && request.resource.data.name is string
+          && request.resource.data.name.size() >= 2
+          && request.resource.data.name.size() <= 50
+          && request.resource.data.description is string
+          && request.resource.data.description.size() <= 300;
+      }
+      function communityAdminsChange() {
+        let admins = request.resource.data.adminUids;
+        return signedIn()
+          && request.auth.uid == resource.data.ownerUid
+          && changed().hasOnly(['adminUids'])
+          && admins is list
+          && admins.size() == admins.toSet().size()
+          && request.auth.uid in admins
+          && request.resource.data.members.toSet().hasAll(admins.toSet());
+      }
+      function communityMemberRemoval() {
+        let removed = resource.data.members.toSet()
+          .difference(request.resource.data.members.toSet());
+        let added = request.resource.data.members.toSet()
+          .difference(resource.data.members.toSet());
+        let currentAdmins = communityAdmins(resource.data);
+        let nextAdmins = communityAdmins(request.resource.data);
+        return communityAdmin()
+          && changed().hasOnly(['members', 'adminUids'])
+          && removed.size() == 1
+          && added.size() == 0
+          && !(resource.data.ownerUid in removed)
+          && (request.auth.uid == resource.data.ownerUid
+            || currentAdmins.difference(removed).size() == currentAdmins.size())
+          && currentAdmins.difference(nextAdmins).hasOnly(removed)
+          && nextAdmins.difference(currentAdmins).size() == 0
+          && request.resource.data.members.toSet().hasAll(nextAdmins);
+      }
       allow read: if signedIn();
       allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid
-        && request.resource.data.members == [request.auth.uid];
-      allow update: if signedIn() && changed().hasOnly(['members'])
-        && request.resource.data.members.toSet().difference(resource.data.members.toSet()).hasOnly([request.auth.uid])
-        && resource.data.members.toSet().difference(request.resource.data.members.toSet()).hasOnly([request.auth.uid]);
+        && request.resource.data.members == [request.auth.uid]
+        && request.resource.data.get('adminUids', [request.auth.uid]) == [request.auth.uid];
+      allow update: if selfMembershipChange()
+        || communityDetailsChange()
+        || communityAdminsChange()
+        || communityMemberRemoval();
 
       match /posts/{postId} {
         function member() {

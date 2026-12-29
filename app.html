@@ -1170,9 +1170,64 @@
         return onSnapshot(collection(activeDb, "communities"),
           (snap) => cb(snap.docs.map((d) => Object.assign({ id: d.id }, d.data()))), onError);
       },
-      createCommunity(c) { return setDoc(doc(activeDb, "communities", c.id), c); },
-      setMember(id, uid, join) {
-        return updateDoc(doc(activeDb, "communities", id), { members: join ? arrayUnion(uid) : arrayRemove(uid) });
+      createCommunity(c) {
+        return setDoc(doc(activeDb, "communities", c.id), {
+          ...c,
+          adminUids: c.adminUids || [c.ownerUid]
+        });
+      },
+      updateCommunity(id, name, description) {
+        return updateDoc(doc(activeDb, "communities", id), {
+          name: name.trim(),
+          description: description.trim()
+        });
+      },
+      async setCommunityAdmin(id, uid, active) {
+        const communityRef = doc(activeDb, "communities", id);
+        await runTransaction(activeDb, async (transaction) => {
+          const snapshot = await transaction.get(communityRef);
+          if (!snapshot.exists()) throw new Error("community-not-found");
+          const data = snapshot.data();
+          const adminUids = [...new Set(data.adminUids || [data.ownerUid])];
+          if (!adminUids.includes(data.ownerUid)) adminUids.push(data.ownerUid);
+          const members = data.members || [];
+          if (!members.includes(uid)) throw new Error("admin-must-be-member");
+          if (uid === data.ownerUid && !active) throw new Error("owner-must-remain-admin");
+          const next = active
+            ? [...new Set([...adminUids, uid])]
+            : adminUids.filter((adminUid) => adminUid !== uid);
+          transaction.update(communityRef, { adminUids: next });
+        });
+      },
+      async removeCommunityMember(id, uid) {
+        const communityRef = doc(activeDb, "communities", id);
+        await runTransaction(activeDb, async (transaction) => {
+          const snapshot = await transaction.get(communityRef);
+          if (!snapshot.exists()) throw new Error("community-not-found");
+          const data = snapshot.data();
+          if (uid === data.ownerUid) throw new Error("cannot-remove-community-owner");
+          const members = (data.members || []).filter((memberUid) => memberUid !== uid);
+          const adminUids = [...new Set(data.adminUids || [data.ownerUid])]
+            .filter((adminUid) => adminUid !== uid);
+          if (!adminUids.includes(data.ownerUid)) adminUids.push(data.ownerUid);
+          transaction.update(communityRef, { members, adminUids });
+        });
+      },
+      async setMember(id, uid, join) {
+        const communityRef = doc(activeDb, "communities", id);
+        await runTransaction(activeDb, async (transaction) => {
+          const snapshot = await transaction.get(communityRef);
+          if (!snapshot.exists()) throw new Error("community-not-found");
+          const data = snapshot.data();
+          if (!join && data.ownerUid === uid) throw new Error("owner-cannot-leave");
+          const update = {
+            members: join ? arrayUnion(uid) : arrayRemove(uid)
+          };
+          if (!join && (data.adminUids || []).includes(uid)) {
+            update.adminUids = arrayRemove(uid);
+          }
+          transaction.update(communityRef, update);
+        });
       },
       subscribeStories(cb, onError) {
         const q = query(

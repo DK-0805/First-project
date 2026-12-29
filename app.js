@@ -1296,7 +1296,9 @@
       activePostPageSize = pageSize;
     }
     const communityIds = state.community
-      ? [state.community.id]
+      ? state.community.members.includes(state.currentUser.uid)
+        ? [state.community.id]
+        : []
       : [
           null,
           ...(state.communities || [])
@@ -1678,15 +1680,131 @@
     const users = await window.CHATLEDGER_FIRESTORE.getUsers(c.members);
     const list = document.getElementById("memList");
     if (!list) return;
+    const admins = new Set(
+      Array.isArray(c.adminUids) && c.adminUids.length
+        ? c.adminUids
+        : [c.ownerUid]
+    );
     list.innerHTML = c.members.map((uid) => {
       const u = users[uid] || {};
       const me = uid === state.currentUser.uid;
       const known = state.posts.find((p) => p.authorUid === uid);
       const name = u.displayName || (me ? state.currentUser.displayName : "") || (known && known.authorName) || "Member";
       const av = u.photoURL ? `<img src="${escapeHtml(u.photoURL)}" alt="" referrerpolicy="no-referrer" />` : escapeHtml(name.charAt(0).toUpperCase());
-      return `<div class="mem-row" data-uid="${escapeHtml(uid)}"><div class="user-avatar" style="width:34px;height:34px;">${av}</div><span style="flex:1;">${escapeHtml(name)}${me ? " (you)" : ""}</span>${uid === c.ownerUid ? '<span class="thread-pill">Admin</span>' : ""}</div>`;
+      const role = uid === c.ownerUid ? "Creator · admin" : admins.has(uid) ? "Admin" : "Member";
+      return `<button type="button" class="mem-row" data-uid="${escapeHtml(uid)}"><span class="user-avatar" style="width:34px;height:34px;">${av}</span><span class="community-member-copy"><strong>${escapeHtml(name)}${me ? " (you)" : ""}</strong><small>${role}</small></span>${uid === c.ownerUid ? '<span class="thread-pill">Creator</span>' : admins.has(uid) ? '<span class="thread-pill">Admin</span>' : ""}</button>`;
     }).join("");
     list.querySelectorAll("[data-uid]").forEach((r) => r.addEventListener("click", () => openProfile(r.dataset.uid)));
+  }
+
+  async function openCommunitySettings(id) {
+    const community = (state.communities || []).find((item) => item.id === id);
+    if (!community) return;
+    const uid = state.currentUser.uid;
+    const isOwner = community.ownerUid === uid;
+    const adminUids = new Set(
+      Array.isArray(community.adminUids) && community.adminUids.length
+        ? community.adminUids
+        : [community.ownerUid]
+    );
+    if (!community || !community.members.includes(uid) ||
+        (!isOwner && !adminUids.has(uid))) return;
+    closeOverlay();
+    const overlay = document.createElement("div");
+    overlay.className = "ovl";
+    overlay.id = "overlayRoot";
+    overlay.innerHTML = `
+      <section class="ovl-card community-settings-card" role="dialog" aria-modal="true" aria-label="Community settings">
+        <div class="community-settings-heading">
+          <div><h3>Community settings</h3><p>${escapeHtml(community.name)} · created ${escapeHtml(new Date(community.createdAtMs || 0).toLocaleDateString())}</p></div>
+          <button type="button" class="btn btn-ghost btn-sm" data-community-settings-close>Close</button>
+        </div>
+        <form data-community-details-form>
+          <label class="field-label" for="communitySettingsName">Name</label>
+          <input class="field-input" id="communitySettingsName" maxlength="50" minlength="2" required value="${escapeHtml(community.name)}">
+          <label class="field-label" for="communitySettingsDescription" style="margin-top:8px;">Description</label>
+          <textarea class="field-input" id="communitySettingsDescription" maxlength="300" rows="3">${escapeHtml(community.description || "")}</textarea>
+          <button type="submit" class="btn btn-primary btn-sm" style="margin-top:10px;">Save details</button>
+        </form>
+        <div class="community-settings-members">
+          <strong>Members and admins · ${community.members.length}</strong>
+          <div data-community-settings-list>Loading members…</div>
+        </div>
+      </section>`;
+    overlay.addEventListener("click", (event) => {
+      if (event.target === overlay || event.target.closest("[data-community-settings-close]")) closeOverlay();
+    });
+    document.body.appendChild(overlay);
+    const bridge = window.CHATLEDGER_FIRESTORE;
+    const users = await bridge.getUsers(community.members);
+    if (!overlay.isConnected) return;
+    const list = overlay.querySelector("[data-community-settings-list]");
+    list.innerHTML = community.members.map((memberUid) => {
+      const person = users[memberUid] || {};
+      const isMemberOwner = memberUid === community.ownerUid;
+      const isMemberAdmin = adminUids.has(memberUid);
+      const name = person.displayName || "ChatLedger member";
+      const avatar = person.photoURL
+        ? `<img src="${escapeHtml(person.photoURL)}" alt="" referrerpolicy="no-referrer">`
+        : escapeHtml(name.trim().charAt(0).toUpperCase());
+      const mayManage = !isMemberOwner && (
+        isOwner || (!isMemberAdmin && adminUids.has(uid))
+      );
+      const actions = mayManage ? `
+        ${isOwner ? `<button type="button" class="btn btn-ghost btn-sm" data-community-admin="${escapeHtml(memberUid)}" data-admin-active="${isMemberAdmin ? "false" : "true"}">${isMemberAdmin ? "Remove admin" : "Make admin"}</button>` : ""}
+        ${!isMemberAdmin || isOwner ? `<button type="button" class="btn btn-ghost btn-sm" data-community-remove="${escapeHtml(memberUid)}">Remove</button>` : ""}
+      ` : "";
+      const role = isMemberOwner ? "Creator · admin" : isMemberAdmin ? "Admin" : "Member";
+      return `<div class="community-settings-member">
+        <button type="button" class="mem-row" data-community-profile="${escapeHtml(memberUid)}"><span class="user-avatar">${avatar}</span><span class="community-member-copy"><strong>${escapeHtml(name)}${memberUid === uid ? " (you)" : ""}</strong><small>${role}</small></span></button>
+        <div class="community-settings-member-actions">${actions}</div>
+      </div>`;
+    }).join("");
+    overlay.querySelector("[data-community-details-form]").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const name = overlay.querySelector("#communitySettingsName").value.trim();
+      const description = overlay.querySelector("#communitySettingsDescription").value.trim();
+      if (name.length < 2 || name.length > 50 || description.length > 300) return;
+      try {
+        await bridge.updateCommunity(id, name, description);
+        closeOverlay();
+        showToast("Community details updated.");
+      } catch (error) {
+        showToast("Could not update community: " + ((error && (error.code || error.message)) || "error"));
+      }
+    });
+    overlay.querySelectorAll("[data-community-admin]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        try {
+          await bridge.setCommunityAdmin(
+            id,
+            button.dataset.communityAdmin,
+            button.dataset.adminActive === "true"
+          );
+          closeOverlay();
+          showToast("Community admin role updated.");
+        } catch (error) {
+          showToast("Could not update admin role: " + ((error && (error.code || error.message)) || "error"));
+        }
+      });
+    });
+    overlay.querySelectorAll("[data-community-remove]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const memberUid = button.dataset.communityRemove;
+        const memberName = users[memberUid]?.displayName || "this member";
+        if (!window.confirm(`Remove ${memberName} from ${community.name}?`)) return;
+        try {
+          await bridge.removeCommunityMember(id, memberUid);
+          closeOverlay();
+          showToast("Member removed from the community.");
+        } catch (error) {
+          showToast("Could not remove member: " + ((error && (error.code || error.message)) || "error"));
+        }
+      });
+    });
+    overlay.querySelectorAll("[data-community-profile]").forEach((button) => {
+      button.addEventListener("click", () => openProfile(button.dataset.communityProfile));
+    });
   }
 
   async function openProfileUsers(field) {
@@ -1727,7 +1845,10 @@
     communitiesUnsubscribe = window.CHATLEDGER_FIRESTORE.subscribeCommunities(
       (list) => {
         state.communities = list;
-        if (!state.community) syncPostSubscriptions();
+        if (state.community) {
+          state.community = list.find((item) => item.id === state.community.id) || null;
+        }
+        syncPostSubscriptions();
         if (state.activeView === "dashboard") renderDashboard();
       },
       (err) => { communitiesUnsubscribe = null; showToast("Communities unavailable: " + err.code); }
@@ -1740,6 +1861,11 @@
     state.posts = [];
     state.dashSearch = "";
     window.CHATLEDGER_FIRESTORE.setScope(c ? c.id : null);
+    if (c && !c.members.includes(state.currentUser.uid)) {
+      state.postsMode = "firestore";
+      renderDashboard();
+      return;
+    }
     subscribeCommunityPosts();
     renderDashboard();
   }
@@ -1752,11 +1878,12 @@
     try {
       if (kind === "create") {
         const name = (state.newName || "").trim();
-        if (!name) return showToast("Enter a community name.");
+        if (name.length < 2) return showToast("Use at least 2 characters for the community name.");
         await db.createCommunity({
           id: "com-" + Date.now() + "-" + Math.random().toString(36).slice(2, 6),
           name: name.slice(0, 50), description: (state.newDesc || "").trim().slice(0, 160),
-          ownerUid: user.uid, members: [user.uid], createdAtMs: Date.now()
+          ownerUid: user.uid, members: [user.uid], adminUids: [user.uid],
+          createdAtMs: Date.now()
         });
         state.newName = state.newDesc = "";
         renderDashboard();
@@ -1773,18 +1900,35 @@
   function communitiesHtml() {
     const uid = state.currentUser.uid;
     const all = state.communities || [];
-    const card = (c, joined) => `
-      <div class="com-card">
-        <div><strong>${escapeHtml(c.name)}</strong><div class="com-meta">${escapeHtml(c.description || "")}</div><button type="button" class="btn btn-ghost btn-sm" data-members="${escapeHtml(c.id)}" style="padding:0;">${c.members.length} member(s)</button></div>
-        <div class="com-actions">${joined
-          ? `<button type="button" class="btn btn-primary btn-sm" data-com="open" data-id="${escapeHtml(c.id)}">Open</button>${c.ownerUid === uid ? "" : `<button type="button" class="btn btn-ghost btn-sm" data-com="leave" data-id="${escapeHtml(c.id)}">Leave</button>`}`
-          : `<button type="button" class="btn btn-primary btn-sm" data-com="join" data-id="${escapeHtml(c.id)}">Join</button>`}</div>
-      </div>`;
+    const card = (c, joined) => {
+      const owner = (state.people || []).find((person) => person.uid === c.ownerUid);
+      const admins = Array.isArray(c.adminUids) && c.adminUids.length
+        ? c.adminUids
+        : [c.ownerUid];
+      return `
+        <article class="com-card">
+          <button type="button" class="com-card-main" data-com="open" data-id="${escapeHtml(c.id)}" aria-label="Open community ${escapeHtml(c.name)}">
+            <span class="com-card-mark">${icon("users")}</span>
+            <span class="com-card-copy">
+              <strong>${escapeHtml(c.name)}</strong>
+              <span class="com-meta">${escapeHtml(c.description || "A place for members to connect.")}</span>
+              <span class="com-card-details">${c.members.length} members · created ${escapeHtml(c.createdAtMs ? new Date(c.createdAtMs).toLocaleDateString() : "date unavailable")} · by ${escapeHtml(owner?.displayName || "ChatLedger member")} · ${admins.length} admin${admins.length === 1 ? "" : "s"}</span>
+            </span>
+          </button>
+          <div class="com-actions">
+            ${joined && c.ownerUid !== uid
+              ? `<button type="button" class="btn btn-ghost btn-sm" data-com="leave" data-id="${escapeHtml(c.id)}">Leave</button>`
+              : !joined
+                ? `<button type="button" class="btn btn-primary btn-sm" data-com="join" data-id="${escapeHtml(c.id)}">Join</button>`
+                : ""}
+          </div>
+        </article>`;
+    };
     const mine = all.filter((c) => c.members.includes(uid));
     const others = all.filter((c) => !c.members.includes(uid));
     return `<div class="com-wrap">
       <h4>Create a community</h4>
-      <input class="field-input" data-com-field="newName" maxlength="50" placeholder="Community name" value="${escapeHtml(state.newName || "")}">
+      <input class="field-input" data-com-field="newName" minlength="2" maxlength="50" placeholder="Community name" value="${escapeHtml(state.newName || "")}">
       <input class="field-input" data-com-field="newDesc" maxlength="160" placeholder="What is it about?" value="${escapeHtml(state.newDesc || "")}">
       <button type="button" class="btn btn-primary btn-sm" data-com="create">Create community</button>
       <h4>My communities</h4>${mine.map((c) => card(c, true)).join("") || '<div class="com-meta">You have not joined any yet.</div>'}
@@ -2441,6 +2585,25 @@
     const followers = pu.followers || [];
     const following = pu.following || [];
     const iFollow = followers.includes(user.uid);
+    const activeCommunity = state.community
+      ? (state.communities || []).find((item) => item.id === state.community.id) || state.community
+      : null;
+    const activeCommunityAdmins = activeCommunity
+      ? (Array.isArray(activeCommunity.adminUids) && activeCommunity.adminUids.length
+        ? activeCommunity.adminUids
+        : [activeCommunity.ownerUid])
+      : [];
+    const activeCommunityOwner = activeCommunity
+      ? (state.people || []).find((person) => person.uid === activeCommunity.ownerUid)
+      : null;
+    const activeCommunityInfoHtml = activeCommunity ? `
+      <section class="community-detail-summary">
+        <div><strong>Created by</strong><span>${escapeHtml(activeCommunityOwner?.displayName || "ChatLedger member")}</span></div>
+        <div><strong>Admins</strong><span>${activeCommunityAdmins.length} · ${activeCommunityAdmins.map((adminUid) => escapeHtml((state.people || []).find((person) => person.uid === adminUid)?.displayName || "Member")).join(", ")}</span></div>
+        <div><strong>Created</strong><span>${escapeHtml(activeCommunity.createdAtMs ? new Date(activeCommunity.createdAtMs).toLocaleDateString() : "Date unavailable")}</span></div>
+        <div><strong>Members</strong><span>${activeCommunity.members.length}</span></div>
+        ${activeCommunity.members.includes(user.uid) ? "" : `<div class="community-join-action"><button type="button" class="btn btn-primary btn-sm" data-com="join" data-id="${escapeHtml(activeCommunity.id)}">Join community</button></div>`}
+      </section>` : "";
     const profilePosts = allPosts.filter((p) =>
       p.authorUid === profileUid && !(p.archivedBy || []).includes(profileUid)
     );
@@ -2794,7 +2957,8 @@
         </div>` : ""}
       </section>` : "";
 
-    const composerHtml = (state.dashTab === "feed") ? `
+    const composerHtml = (state.dashTab === "feed" &&
+      (!activeCommunity || activeCommunity.members.includes(user.uid))) ? `
       <div class="dash-composer">
         <div class="thread-gutter">
           <div class="user-avatar" style="width:40px; height:40px;">${renderAvatar(user.displayName || "Member", user.photoURL)}</div>
@@ -3012,8 +3176,9 @@
                 <h2 style="font-size:20px;">${meta.title}</h2>
                 <p style="font-size:13px; color:var(--ink-secondary);">${meta.desc}</p>
               </div>
-              ${state.community ? `<button type="button" class="btn btn-secondary btn-sm" data-members="${escapeHtml(state.community.id)}">${icon("users")} ${((state.communities || []).find((x) => x.id === state.community.id) || state.community).members.length} members</button>` : ""}
+              ${activeCommunity ? `<div class="community-header-actions"><button type="button" class="btn btn-secondary btn-sm" data-members="${escapeHtml(activeCommunity.id)}">${icon("users")} ${activeCommunity.members.length} members</button>${activeCommunity.members.includes(user.uid) && (activeCommunity.ownerUid === user.uid || activeCommunityAdmins.includes(user.uid)) ? `<button type="button" class="btn btn-secondary btn-sm" data-community-settings="${escapeHtml(activeCommunity.id)}" aria-label="Community settings" title="Community settings">${icon("settings")}</button>` : ""}</div>` : ""}
             </div>
+            ${activeCommunityInfoHtml}
 
             ${state.dashTab !== "profile" && state.dashTab !== "communities" && state.dashTab !== "activity" && state.dashTab !== "settings" && state.dashTab !== "messages" ? `
               <div class="dash-search-bar">
@@ -3161,6 +3326,7 @@
       }
     });
     container.querySelectorAll("[data-members]").forEach((el) => el.addEventListener("click", () => openMembers(el.dataset.members)));
+    container.querySelectorAll("[data-community-settings]").forEach((el) => el.addEventListener("click", () => openCommunitySettings(el.dataset.communitySettings)));
     container.querySelectorAll("[data-follow]").forEach((el) => el.addEventListener("click", () => toggleFollow(el.dataset.follow, iFollow || state.followRequested)));
     container.querySelectorAll("[data-profile-users]").forEach((el) => el.addEventListener("click", () => openProfileUsers(el.dataset.profileUsers)));
     container.querySelectorAll("[data-follow-suggest]").forEach((el) => el.addEventListener("click", async () => {
