@@ -824,15 +824,36 @@
       getDocsFromServer, getDoc, getDocs, writeBatch, runTransaction, onSnapshot, query, orderBy, limit, where, arrayUnion, arrayRemove, startAfter
     } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
     import { getStorage, ref as storageRef, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-storage.js";
+    import { getMessaging, getToken, deleteToken, isSupported, onMessage } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js";
 
     let activeDb = null;
     let activeStorage = null;
     let activeAuth = null;
+    let activeApp = null;
+    let activeMessagingRegistration = null;
+    let stopForegroundMessages = null;
+
+    function messagingTokenId(token) {
+      return btoa(token).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+    }
+
+    function listenForForegroundMessages(messaging, registration) {
+      stopForegroundMessages?.();
+      stopForegroundMessages = onMessage(messaging, (payload) => {
+        if (Notification.permission !== "granted") return;
+        const notification = payload.notification || {};
+        registration.showNotification(notification.title || "ChatLedger", {
+          body: notification.body || "You have a new message.",
+          data: { url: "./app.html?open=messages#dashboard" }
+        });
+      });
+    }
 
     async function resolveDb(appCompat) {
       if (activeDb) return activeDb;
       // The app must come from the same SDK build as getFirestore.
       const app = initializeApp(appCompat.options);
+      activeApp = app;
       activeAuth = getAuth(app);
       activeStorage = getStorage(app);
       for (const dbId of ["default", "(default)"]) {
@@ -858,12 +879,15 @@
     let scope = null; // community id, or null for the public feed
     const postCursors = new Map();
     const postCursorKey = (communityId) => communityId ? `community:${communityId}` : "public";
-    const path = (communityId = scope) => (communityId
-      ? ["communities", communityId, "posts"]
-      : ["posts"]);
+    const path = (communityId = scope, closeFriendsOnly = false) => {
+      const base = communityId
+        ? ["communities", communityId]
+        : [];
+      return [...base, closeFriendsOnly ? "closeFriendsPosts" : "posts"];
+    };
     const ref = (id, communityId) => doc(
       activeDb,
-      ...(communityId === undefined ? path() : path(communityId)),
+      ...(communityId === undefined ? path(scope, id.startsWith("cf__")) : path(communityId, id.startsWith("cf__"))),
       id
     );
     async function createNotification(uid, type, text, postId) {
@@ -907,6 +931,16 @@
       resetPostPagination() { postCursors.clear(); },
       saveUser(u) { return setDoc(doc(activeDb, "users", u.uid), { displayName: u.displayName, photoURL: u.photoURL }, { merge: true }); },
       saveProfile(uid, profile) { return setDoc(doc(activeDb, "users", uid), profile, { merge: true }); },
+      setProfileListMembership(uid, field, value, active) {
+        const supportedFields = new Set([
+          "blockedUids", "mutedUids", "restrictedUids",
+          "closeFriendsUids", "mutedCommunityIds"
+        ]);
+        if (!supportedFields.has(field)) throw new Error("unsupported-profile-list");
+        return updateDoc(doc(activeDb, "users", uid), {
+          [field]: active ? arrayUnion(value) : arrayRemove(value)
+        });
+      },
       async isUsernameAvailable(username, uid) {
         const result = await getDocs(query(collection(activeDb, "users"), where("username", "==", username), limit(1)));
         return result.docs.every((item) => item.id === uid);
@@ -973,7 +1007,8 @@
               await setDoc(request, {
                 displayName: actor.data()?.displayName || "Member",
                 photoURL: actor.data()?.photoURL || "",
-                createdAtMs: Date.now()
+                createdAtMs: Date.now(),
+                read: false
               });
               return {
                 notificationError: await createFollowNotification(
@@ -1036,6 +1071,88 @@
         const snap = await getDoc(user);
         const preferences = { ...(snap.data()?.notificationPreferences || {}), [type]: enabled };
         return setDoc(user, { notificationPreferences: preferences }, { merge: true });
+      },
+      async enablePush(uid) {
+        if (!activeDb || activeAuth?.currentUser?.uid !== uid) {
+          throw new Error("Sign in again before enabling notifications.");
+        }
+        if (!("Notification" in window) || !("serviceWorker" in navigator) ||
+            !(await isSupported())) {
+          throw new Error("Push notifications are not supported in this browser.");
+        }
+        const permission = await Notification.requestPermission();
+        if (permission !== "granted") {
+          throw new Error("Allow notifications in your browser settings to enable push.");
+        }
+        const registration = await navigator.serviceWorker.register(
+          new URL("./firebase-messaging-sw.js", window.location.href)
+        );
+        activeMessagingRegistration = registration;
+        const messaging = getMessaging(activeApp);
+        const tokenOptions = {
+          serviceWorkerRegistration: registration
+        };
+        if (window.CHATLEDGER_FIREBASE_CONFIG.webPushVapidKey) {
+          tokenOptions.vapidKey = window.CHATLEDGER_FIREBASE_CONFIG.webPushVapidKey;
+        }
+        const token = await getToken(messaging, tokenOptions);
+        if (!token) throw new Error("Firebase did not return a web push token.");
+        const tokenId = messagingTokenId(token);
+        await setDoc(doc(activeDb, "users", uid, "pushTokens", tokenId), {
+          token,
+          platform: "web",
+          updatedAtMs: Date.now()
+        });
+        listenForForegroundMessages(messaging, registration);
+        return token;
+      },
+      async restorePush(uid) {
+        if (!activeDb || activeAuth?.currentUser?.uid !== uid ||
+            !("Notification" in window) || Notification.permission !== "granted" ||
+            !("serviceWorker" in navigator) || !(await isSupported())) return false;
+        const registration = activeMessagingRegistration ||
+          await navigator.serviceWorker.register(
+            new URL("./firebase-messaging-sw.js", window.location.href)
+          );
+        activeMessagingRegistration = registration;
+        const messaging = getMessaging(activeApp);
+        const tokenOptions = { serviceWorkerRegistration: registration };
+        if (window.CHATLEDGER_FIREBASE_CONFIG.webPushVapidKey) {
+          tokenOptions.vapidKey = window.CHATLEDGER_FIREBASE_CONFIG.webPushVapidKey;
+        }
+        const token = await getToken(messaging, tokenOptions);
+        if (!token) return false;
+        const tokenSnapshot = await getDoc(
+          doc(activeDb, "users", uid, "pushTokens", messagingTokenId(token))
+        );
+        if (!tokenSnapshot.exists() || tokenSnapshot.data()?.platform !== "web") return false;
+        listenForForegroundMessages(messaging, registration);
+        return true;
+      },
+      async disablePush(uid) {
+        if (activeAuth?.currentUser?.uid !== uid) {
+          throw new Error("Sign in again before changing notification settings.");
+        }
+        const supported = await isSupported();
+        if (!supported) return;
+        stopForegroundMessages?.();
+        stopForegroundMessages = null;
+        const registration = activeMessagingRegistration ||
+          await navigator.serviceWorker.register(
+            new URL("./firebase-messaging-sw.js", window.location.href)
+          );
+        const messaging = getMessaging(activeApp);
+        const token = await getToken(messaging, {
+          serviceWorkerRegistration: registration
+        }).catch((error) => {
+          if (error?.code === "messaging/token-unsubscribe-failed" ||
+              error?.code === "messaging/token-subscribe-failed") return "";
+          throw error;
+        });
+        if (!token) return;
+        const tokenId = messagingTokenId(token);
+        await deleteDoc(doc(activeDb, "users", uid, "pushTokens", tokenId));
+        await deleteToken(messaging);
       },
       subscribeNotifications(uid, cb, onError) {
         const q = query(collection(activeDb, "users", uid, "notifications"), orderBy("createdAtMs", "desc"), limit(100));
@@ -1156,6 +1273,12 @@
         const q = query(collection(activeDb, "users", uid, "followRequests"), orderBy("createdAtMs"));
         return onSnapshot(q, (snap) => cb(snap.docs.map((d) => Object.assign({ uid: d.id }, d.data()))), onError);
       },
+      markFollowRequestRead(uid, requesterUid) {
+        return updateDoc(
+          doc(activeDb, "users", uid, "followRequests", requesterUid),
+          { read: true }
+        );
+      },
       watchFollowRequest(targetUid, requesterUid, cb, onError) {
         return onSnapshot(
           doc(activeDb, "users", targetUid, "followRequests", requesterUid),
@@ -1177,10 +1300,11 @@
           adminUids: c.adminUids || [c.ownerUid]
         });
       },
-      updateCommunity(id, name, description) {
+      updateCommunity(id, name, description, isPrivate) {
         return updateDoc(doc(activeDb, "communities", id), {
           name: name.trim(),
-          description: description.trim()
+          description: description.trim(),
+          isPrivate: Boolean(isPrivate)
         });
       },
       async setCommunityAdmin(id, uid, active) {
@@ -1231,23 +1355,51 @@
         });
       },
       subscribeStories(cb, onError) {
-        const q = query(
+        const now = Date.now();
+        let publicStories = [];
+        let closeFriendsStories = [];
+        const publish = () => cb([...publicStories, ...closeFriendsStories]
+          .sort((left, right) => Number(right.createdAtMs || 0) - Number(left.createdAtMs || 0)));
+        const stopPublic = onSnapshot(query(
           collection(activeDb, "stories"),
-          where("expiresAtMs", ">", Date.now()),
+          where("expiresAtMs", ">", now),
           orderBy("expiresAtMs")
-        );
-        return onSnapshot(q, (snap) => {
-          cb(snap.docs.map((d) => Object.assign({ id: d.id }, d.data())));
+        ), (snap) => {
+          publicStories = snap.docs.map((item) => Object.assign({ id: item.id }, item.data()));
+          publish();
         }, onError);
+        const stopCloseFriends = onSnapshot(query(
+          collection(activeDb, "closeFriendsStories"),
+          where("visibleTo", "array-contains", activeAuth.currentUser.uid),
+          where("expiresAtMs", ">", now),
+          orderBy("expiresAtMs")
+        ), (snap) => {
+          closeFriendsStories = snap.docs.map((item) => Object.assign({ id: item.id }, item.data()));
+          publish();
+        }, onError);
+        return () => {
+          stopPublic();
+          stopCloseFriends();
+        };
       },
       async createStory(story) {
         if (!activeDb) throw new Error("firestore-not-connected");
-        const storyRef = doc(collection(activeDb, "stories"));
-        await setDoc(storyRef, { seenBy: [], ...story, id: storyRef.id });
+        const isCloseFriends = Array.isArray(story.visibleTo) && story.visibleTo.length > 0;
+        const storyCollection = collection(
+          activeDb,
+          isCloseFriends ? "closeFriendsStories" : "stories"
+        );
+        const generatedId = doc(storyCollection).id;
+        const storyId = isCloseFriends ? `cf__${generatedId}` : generatedId;
+        await setDoc(doc(storyCollection, storyId), { seenBy: [], ...story, id: storyId });
       },
       async markStorySeen(storyId, uid) {
         if (!activeDb) throw new Error("firestore-not-connected");
-        const storyRef = doc(activeDb, "stories", storyId);
+        const storyRef = doc(
+          activeDb,
+          storyId.startsWith("cf__") ? "closeFriendsStories" : "stories",
+          storyId
+        );
         await runTransaction(activeDb, async (transaction) => {
           const snapshot = await transaction.get(storyRef);
           if (!snapshot.exists() || (snapshot.data().seenBy || []).includes(uid)) return;
@@ -1283,74 +1435,114 @@
       },
       subscribePosts(onUpdate, onError, communityId = scope, pageSize = null) {
         if (!activeDb) return () => {};
-        const constraints = [orderBy("createdAtMs", "desc")];
-        if (Number.isInteger(pageSize) && pageSize > 0) {
-          constraints.push(limit(pageSize + 1));
-        }
-        const q = query(collection(activeDb, ...path(communityId)), ...constraints);
-        return onSnapshot(
-          q,
-          (snap) => {
-            if (Number.isInteger(pageSize) && pageSize > 0 &&
-                snap.docs.length && !postCursors.has(postCursorKey(communityId))) {
-              postCursors.set(
-                postCursorKey(communityId),
-                snap.docs[Math.min(pageSize, snap.docs.length) - 1]
-              );
+        const baseKey = postCursorKey(communityId);
+        const privateKey = `${baseKey}#closeFriends`;
+        const pageLimit = Number.isInteger(pageSize) && pageSize > 0 ? pageSize : null;
+        const buildQuery = (closeFriendsOnly) => {
+          const constraints = [];
+          if (closeFriendsOnly) {
+            constraints.push(where("visibleTo", "array-contains", activeAuth.currentUser.uid));
+          }
+          constraints.push(orderBy("createdAtMs", "desc"));
+          if (pageLimit) constraints.push(limit(pageLimit + 1));
+          return query(
+            collection(activeDb, ...path(communityId, closeFriendsOnly)),
+            ...constraints
+          );
+        };
+        let publicDocs = [];
+        let closeFriendsDocs = [];
+        let publicCache = true;
+        let closeFriendsCache = true;
+        let publicHasMore = false;
+        let closeFriendsHasMore = false;
+        let publicReady = false;
+        let closeFriendsReady = false;
+        const publish = () => {
+          if (!publicReady || !closeFriendsReady) return;
+          const docs = [...publicDocs, ...closeFriendsDocs].sort(
+            (left, right) => Number(right.createdAtMs || 0) - Number(left.createdAtMs || 0)
+          );
+          onUpdate(
+            docs,
+            docs.length === 0,
+            publicCache && closeFriendsCache,
+            publicHasMore || closeFriendsHasMore
+          );
+        };
+        const subscribe = (closeFriendsOnly, receive) => onSnapshot(
+          buildQuery(closeFriendsOnly),
+          (snapshot) => {
+            const key = closeFriendsOnly ? privateKey : baseKey;
+            if (pageLimit && snapshot.docs.length &&
+                !postCursors.has(key)) {
+              postCursors.set(key, snapshot.docs[Math.min(pageLimit, snapshot.docs.length) - 1]);
             }
-            const pageDocs = Number.isInteger(pageSize) && pageSize > 0
-              ? snap.docs.slice(0, pageSize)
-              : snap.docs;
-            const docs = pageDocs.map((d) => Object.assign(
-              { id: d.id },
-              d.data(),
-              communityId ? { communityId } : {}
-            ));
-            onUpdate(
-              docs,
-              snap.empty,
-              snap.metadata && snap.metadata.fromCache,
-              Number.isInteger(pageSize) && pageSize > 0 && snap.docs.length > pageSize
-            );
+            const docs = (pageLimit ? snapshot.docs.slice(0, pageLimit) : snapshot.docs)
+              .map((item) => Object.assign(
+                { id: item.id },
+                item.data(),
+                communityId ? { communityId } : {}
+              ));
+            receive(docs, snapshot.metadata && snapshot.metadata.fromCache,
+              Boolean(pageLimit && snapshot.docs.length > pageLimit));
+            publish();
           },
           onError
         );
+        const stopPublic = subscribe(false, (docs, fromCache, hasMore) => {
+          publicDocs = docs;
+          publicCache = fromCache;
+          publicHasMore = hasMore;
+          publicReady = true;
+        });
+        const stopCloseFriends = subscribe(true, (docs, fromCache, hasMore) => {
+          closeFriendsDocs = docs;
+          closeFriendsCache = fromCache;
+          closeFriendsHasMore = hasMore;
+          closeFriendsReady = true;
+        });
+        return () => {
+          stopPublic();
+          stopCloseFriends();
+        };
       },
       async loadMorePosts(communityIds, pageSize) {
         if (!activeDb) throw new Error("firestore-not-connected");
-        const pages = await Promise.all(communityIds.map(async (communityId) => {
-          const cursor = postCursors.get(postCursorKey(communityId));
-          if (!cursor) {
+        return Promise.all(communityIds.flatMap((communityId) =>
+          [false, true].map(async (closeFriendsOnly) => {
+            const baseKey = postCursorKey(communityId);
+            const key = closeFriendsOnly ? `${baseKey}#closeFriends` : baseKey;
+            const cursor = postCursors.get(key);
+            const emptyPage = { key, communityId, docs: [], hasMore: false };
+            if (!cursor) return emptyPage;
+            const constraints = [];
+            if (closeFriendsOnly) {
+              constraints.push(where("visibleTo", "array-contains", activeAuth.currentUser.uid));
+            }
+            constraints.push(
+              orderBy("createdAtMs", "desc"),
+              startAfter(cursor),
+              limit(pageSize + 1)
+            );
+            const snapshot = await getDocs(query(
+              collection(activeDb, ...path(communityId, closeFriendsOnly)),
+              ...constraints
+            ));
+            const consumed = snapshot.docs.slice(0, pageSize);
+            if (consumed.length) postCursors.set(key, consumed[consumed.length - 1]);
             return {
-              key: postCursorKey(communityId),
+              key,
               communityId,
-              docs: [],
-              hasMore: false
+              docs: consumed.map((item) => Object.assign(
+                { id: item.id },
+                item.data(),
+                communityId ? { communityId } : {}
+              )),
+              hasMore: snapshot.docs.length > pageSize
             };
-          }
-          const q = query(
-            collection(activeDb, ...path(communityId)),
-            orderBy("createdAtMs", "desc"),
-            startAfter(cursor),
-            limit(pageSize + 1)
-          );
-          const snapshot = await getDocs(q);
-          const consumed = snapshot.docs.slice(0, pageSize);
-          if (consumed.length) {
-            postCursors.set(postCursorKey(communityId), consumed[consumed.length - 1]);
-          }
-          return {
-            key: postCursorKey(communityId),
-            communityId,
-            docs: consumed.map((d) => Object.assign(
-              { id: d.id },
-              d.data(),
-              communityId ? { communityId } : {}
-            )),
-            hasMore: snapshot.docs.length > pageSize
-          };
-        }));
-        return pages;
+          })
+        ));
       },
       async setPost(post) {
         if (!activeDb) throw new Error("firestore-not-connected");

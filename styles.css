@@ -2363,6 +2363,7 @@ button {
   background: var(--bg-surface);
   flex-wrap: wrap;
 }
+.dashboard-refresh{margin-left:auto}
 
 .dash-search-bar {
   padding: 10px 20px;
@@ -2713,6 +2714,32 @@ button {
 .activity-tabs button.active {
   color: var(--ink-primary);
   border-bottom-color: var(--emerald-600);
+}
+
+.activity-unread-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--emerald-600);
+  vertical-align: middle;
+}
+
+.settings-about {
+  padding: 14px;
+  border: 1px solid var(--border-light);
+  border-radius: 12px;
+  background: var(--bg-subtle);
+}
+
+.settings-about p {
+  margin: 6px 0;
+  color: var(--ink-secondary);
+}
+
+.settings-about small {
+  color: var(--ink-muted);
 }
 
 .activity-row {
@@ -3438,6 +3465,20 @@ button {
 .community-settings-heading h3,.community-settings-heading p{margin:0}
 .community-settings-heading p{margin-top:4px;color:var(--ink-muted);font-size:12px}
 .community-settings-members{display:grid;gap:8px}
+.community-privacy-setting{display:flex;align-items:flex-start;gap:10px;margin-top:12px;padding:12px;border:1px solid var(--border-light);border-radius:10px}
+.community-privacy-setting input{margin-top:3px}
+.community-privacy-setting span{display:grid;gap:3px}
+.community-privacy-setting small,.com-visibility{color:var(--ink-muted);font-size:12px}
+.community-join-action{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.about-profile-list{display:grid;gap:12px;margin-top:12px}
+.about-profile-list>div{display:grid;gap:3px}
+.about-profile-list strong{font-size:11px;color:var(--ink-muted);text-transform:uppercase;letter-spacing:.04em}
+.profile-control-actions{display:grid;gap:8px;margin-top:14px}
+.profile-control-actions>.btn{text-align:left;justify-content:flex-start}
+.profile-list-manager{max-height:min(65vh,560px);overflow:auto;margin-top:10px}
+.composer-audience{width:auto;min-width:132px;padding:6px 9px}
+.story-audience{display:flex;align-items:center;gap:6px;color:var(--ink-muted);font-size:12px}
+.story-audience .field-input{width:auto;padding:6px 9px}
 .community-settings-member{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid var(--border-light)}
 .community-settings-member-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px}
 .community-member-copy{display:grid;gap:2px;min-width:0}
@@ -3534,6 +3575,7 @@ button.mem-row{cursor:pointer}
   .dash-feed-header {
     padding: 14px 12px;
   }
+  .dashboard-refresh{margin-left:0}
 
   .dash-search-bar {
     padding: 10px 12px;
