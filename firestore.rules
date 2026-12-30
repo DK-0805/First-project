@@ -294,7 +294,7 @@ service cloud.firestore {
             'actorUid', 'actorName', 'actorPhoto', 'type', 'text',
             'postId', 'createdAtMs', 'read'
           ])
-          && request.resource.data.type in ['follow', 'followRequest', 'like', 'reply', 'repost', 'mention']
+          && request.resource.data.type in ['follow', 'unfollow', 'followRequest', 'like', 'reply', 'repost', 'mention']
           && request.resource.data.createdAtMs is int
           && request.resource.data.read == false;
         allow update: if signedIn()

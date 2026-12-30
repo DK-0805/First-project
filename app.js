@@ -2197,6 +2197,29 @@
       } else if (kind === "open") {
         state.dashTab = "feed";
         openCommunity(c);
+      } else if (kind === "leave") {
+        if (!c || c.ownerUid === user.uid) {
+          return showToast("Community creators cannot leave their own community.");
+        }
+        if (!window.confirm(`Leave ${c.name}? You can rejoin later.`)) return;
+        await db.setMember(id, user.uid, false);
+        state.communities = (state.communities || []).map((community) => {
+          if (community.id !== id) return community;
+          return {
+            ...community,
+            members: community.members.filter((memberUid) => memberUid !== user.uid),
+            adminUids: (community.adminUids || []).filter((adminUid) => adminUid !== user.uid)
+          };
+        });
+        if (state.community?.id === id) {
+          state.community = null;
+          state.dashTab = "communities";
+          state.posts = [];
+          db.setScope(null);
+          syncPostSubscriptions();
+        }
+        renderDashboard();
+        showToast(`You left ${c.name}.`);
       } else {
         if (kind === "join") await db.saveUser({ uid: user.uid, displayName: user.displayName || "", photoURL: user.photoURL || "" }).catch(() => {});
         await db.setMember(id, user.uid, kind === "join");
@@ -3049,7 +3072,7 @@
         <div><strong>Created</strong><span>${escapeHtml(activeCommunity.createdAtMs ? new Date(activeCommunity.createdAtMs).toLocaleDateString() : "Date unavailable")}</span></div>
         <div><strong>Members</strong><span>${activeCommunity.members.length}</span></div>
         <div><strong>Visibility</strong><span>${activeCommunity.isPrivate ? "Private · join to see posts" : "Public · anyone can explore posts"}</span></div>
-        <div class="community-join-action">${activeCommunity.members.includes(user.uid) ? "" : `<button type="button" class="btn btn-primary btn-sm" data-com="join" data-id="${escapeHtml(activeCommunity.id)}">Join community</button>`}<button type="button" class="btn btn-ghost btn-sm" data-mute-community="${escapeHtml(activeCommunity.id)}">${mutedCommunityIds.includes(activeCommunity.id) ? "Unmute community" : "Mute community"}</button></div>
+        <div class="community-join-action">${activeCommunity.members.includes(user.uid) ? activeCommunity.ownerUid !== user.uid ? `<button type="button" class="btn btn-ghost btn-sm" data-com="leave" data-id="${escapeHtml(activeCommunity.id)}">Leave community</button>` : "" : `<button type="button" class="btn btn-primary btn-sm" data-com="join" data-id="${escapeHtml(activeCommunity.id)}">Join community</button>`}<button type="button" class="btn btn-ghost btn-sm" data-mute-community="${escapeHtml(activeCommunity.id)}">${mutedCommunityIds.includes(activeCommunity.id) ? "Unmute community" : "Mute community"}</button></div>
       </section>` : "";
     const profilePosts = state.dashTab === "profile" ? allPosts.filter((p) =>
       p.authorUid === profileUid && !(p.archivedBy || []).includes(profileUid)

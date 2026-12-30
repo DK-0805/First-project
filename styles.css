@@ -2758,6 +2758,7 @@ button {
 .activity-person {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 10px;
 }
 
@@ -3593,6 +3594,7 @@ button {
 .community-privacy-setting span{display:grid;gap:3px}
 .community-privacy-setting small,.com-visibility{color:var(--ink-muted);font-size:12px}
 .community-join-action{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.community-detail-summary>.community-join-action{display:flex;align-items:center;justify-content:flex-start}
 .about-profile-list{display:grid;gap:12px;margin-top:12px}
 .about-profile-list>div{display:grid;gap:3px}
 .about-profile-list strong{font-size:11px;color:var(--ink-muted);text-transform:uppercase;letter-spacing:.04em}
@@ -4174,8 +4176,8 @@ button.mem-row{cursor:pointer}
 }
 
 .post-actions {
-  justify-content: space-between;
-  gap: 4px;
+  justify-content: flex-start;
+  gap: 8px;
   margin-top: 14px;
 }
 
