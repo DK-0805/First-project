@@ -56,6 +56,7 @@
     activeConversationId: null,
     activeConversationUser: null,
     messageFilter: "all",
+    messageSearch: "",
     messageDraft: "",
     sendingMessage: false,
     showNewMessage: false,
@@ -189,6 +190,13 @@
       .replace(/</g, "&lt;")
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;");
+  }
+
+  function monogramInitials(name) {
+    const words = String(name || "Member").trim().split(/\s+/).filter(Boolean);
+    return escapeHtml(words.length > 1
+      ? `${words[0][0]}${words[1][0]}`
+      : String(name || "Member").slice(0, 2)).toUpperCase();
   }
 
   function paintRangeTrack(inputEl, accentColor) {
@@ -839,7 +847,7 @@
           hash = Math.imul(hash ^ (r * 31 + c), 16777619);
           on = ((hash >>> 0) % 10) > 4;
         }
-        if (on) rects += `<rect x="${c * 6}" y="${r * 6}" width="5.5" height="5.5" rx="1" fill="#0f172a"/>`;
+        if (on) rects += `<rect x="${c * 6}" y="${r * 6}" width="5.5" height="5.5" rx="1" fill="#3730a3"/>`;
       }
     }
     return `<svg width="126" height="126" viewBox="0 0 ${size * 6} ${size * 6}" style="background:#fff; padding:8px; border-radius:12px; border:1px solid var(--border-light);">${rects}</svg>`;
@@ -1287,12 +1295,11 @@
 
   function renderAvatarContent(el, user) {
     if (!el) return;
-    if (user && user.photoURL) {
-      el.innerHTML = `<img src="${escapeHtml(user.photoURL)}" alt="${escapeHtml(user.displayName || "User")}" referrerpolicy="no-referrer" />`;
-    } else {
-      const source = (user && (user.displayName || "Member")) || "U";
-      el.textContent = source.trim().charAt(0).toUpperCase();
-    }
+    const source = (user && (user.displayName || "Member")) || "U";
+    const words = source.trim().split(/\s+/).filter(Boolean);
+    el.textContent = (words.length > 1
+      ? `${words[0][0]}${words[1][0]}`
+      : source.slice(0, 2)).toUpperCase();
   }
 
   function syncAuthUI() {
@@ -1990,7 +1997,7 @@
       const me = uid === state.currentUser.uid;
       const known = state.posts.find((p) => p.authorUid === uid);
       const name = u.displayName || (me ? state.currentUser.displayName : "") || (known && known.authorName) || "Member";
-      const av = u.photoURL ? `<img src="${escapeHtml(u.photoURL)}" alt="" referrerpolicy="no-referrer" />` : escapeHtml(name.charAt(0).toUpperCase());
+      const av = monogramInitials(name);
       const role = uid === c.ownerUid ? "Creator · admin" : admins.has(uid) ? "Admin" : "Member";
       return `<button type="button" class="mem-row" data-uid="${escapeHtml(uid)}"><span class="user-avatar" style="width:34px;height:34px;">${av}</span><span class="community-member-copy"><strong>${escapeHtml(name)}${me ? " (you)" : ""}</strong><small>${role}</small></span>${uid === c.ownerUid ? '<span class="thread-pill">Creator</span>' : admins.has(uid) ? '<span class="thread-pill">Admin</span>' : ""}</button>`;
     }).join("");
@@ -2045,9 +2052,7 @@
       const isMemberOwner = memberUid === community.ownerUid;
       const isMemberAdmin = adminUids.has(memberUid);
       const name = person.displayName || "ChatLedger member";
-      const avatar = person.photoURL
-        ? `<img src="${escapeHtml(person.photoURL)}" alt="" referrerpolicy="no-referrer">`
-        : escapeHtml(name.trim().charAt(0).toUpperCase());
+      const avatar = monogramInitials(name);
       const mayManage = !isMemberOwner && (
         isOwner || (!isMemberAdmin && adminUids.has(uid))
       );
@@ -2132,9 +2137,7 @@
     list.innerHTML = userIds.map((personId) => {
       const person = users[personId] || {};
       const name = person.displayName || "Member";
-      const avatar = person.photoURL
-        ? `<img src="${escapeHtml(person.photoURL)}" alt="" referrerpolicy="no-referrer">`
-        : escapeHtml(name.trim().charAt(0).toUpperCase());
+      const avatar = monogramInitials(name);
       return `<button type="button" class="mem-row profile-user-row" data-uid="${escapeHtml(personId)}"><span class="user-avatar">${avatar}</span><span>${escapeHtml(name)}</span>${person.username ? `<small>@${escapeHtml(person.username)}</small>` : ""}</button>`;
     }).join("");
     list.querySelectorAll("[data-uid]").forEach((row) => row.addEventListener("click", () => openProfile(row.dataset.uid)));
@@ -2910,9 +2913,7 @@
       <section class="ovl-card story-viewer" role="dialog" aria-modal="true" aria-label="${escapeHtml(story.authorName)}’s story">
         <div class="story-dialog-heading">
           <div class="story-author">
-            <span class="user-avatar">${story.authorPhoto
-              ? `<img src="${escapeHtml(story.authorPhoto)}" alt="" referrerpolicy="no-referrer">`
-              : escapeHtml((story.authorName || "M").trim().charAt(0).toUpperCase())}</span>
+            <span class="user-avatar">${monogramInitials(story.authorName)}</span>
             <span><strong>${escapeHtml(story.authorName || "Member")}</strong><small>${formatRelativeTime(story.createdAtMs)}</small></span>
           </div>
           <button type="button" class="btn btn-ghost btn-sm" data-story-close>Close</button>
@@ -3114,18 +3115,14 @@
       .slice(0, 5);
 
     const renderAvatar = (name, photo) => {
-      if (photo) return `<img src="${escapeHtml(photo)}" alt="${escapeHtml(name || "User")}" referrerpolicy="no-referrer" />`;
-      return escapeHtml((name || "U").trim().charAt(0).toUpperCase());
+      const source = (name || "Member").trim();
+      const words = source.split(/\s+/).filter(Boolean);
+      return escapeHtml(words.length > 1
+        ? `${words[0][0]}${words[1][0]}`
+        : source.slice(0, 2)).toUpperCase();
     };
     const renderPostMedia = (post) => {
-      const media = Array.isArray(post.media) ? post.media : [];
-      if (!media.length) return "";
-      return `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:7px;margin-top:10px;">${media.map((item) => {
-        const url = escapeHtml(item.url || "");
-        return item.type === "video"
-          ? `<video src="${url}" controls playsinline preload="metadata" style="width:100%;max-height:300px;border-radius:12px;background:#111;"></video>`
-          : `<a href="${url}" target="_blank" rel="noopener noreferrer" aria-label="View attached media"><img src="${url}" alt="${escapeHtml(item.fileName || "Post attachment")}" loading="lazy" style="width:100%;max-height:340px;object-fit:cover;border-radius:12px;"></a>`;
-      }).join("")}</div>`;
+      return "";
     };
     const renderPostPoll = (post) => {
       const poll = post.poll;
@@ -3320,6 +3317,14 @@
          conversation.lastSenderUid !== user.uid;
       }
       return true;
+    }).filter((conversation) => {
+      if (!state.messageSearch.trim()) return true;
+      const otherUid = (conversation.participants || []).find((participant) => participant !== user.uid) || "";
+      const person = state.people.find((item) => item.uid === otherUid) || state.users[otherUid] || {};
+      const name = conversation.participantNames?.[otherUid] || person.displayName || "Member";
+      const username = person.username || "";
+      const preview = conversation.lastMessageText || "";
+      return `${name} ${username} ${preview}`.toLowerCase().includes(state.messageSearch.trim().toLower());
     });
     const activeConversation = state.conversations.find(
       (conversation) => conversation.id === state.activeConversationId
@@ -3334,7 +3339,7 @@
       };
     }
     const activePerson = state.activeConversationUser;
-    const messageSearchQuery = state.newMessageQuery.trim().toLowerCase();
+    const messageSearchQuery = state.messageSearch.trim().toLowerCase();
     const newMessagePeople = state.people.filter((person) =>
       person.uid !== user.uid &&
       `${person.displayName || ""} ${person.username || ""}`.toLowerCase().includes(messageSearchQuery)
@@ -3344,8 +3349,12 @@
        <aside class="messages-inbox">
          <div class="messages-inbox-heading">
            <h3>Inbox</h3>
-           <button type="button" class="btn btn-secondary btn-sm" data-new-message>${icon("edit")} New message</button>
+             <button type="button" class="btn btn-primary btn-sm" data-new-message>${icon("edit")} New chat</button>
          </div>
+           <label class="message-inline-search">
+             ${icon("search")}
+             <input id="messageInboxSearch" type="search" value="${escapeHtml(state.messageSearch)}" placeholder="Search messages or people..." aria-label="Search messages or people" />
+           </label>
          <div class="message-filters" role="group" aria-label="Conversation filter">
            ${[
              ["all", "All"],
@@ -3476,7 +3485,7 @@
           </div>
 
           ${state.composerPreview
-            ? `<div class="composer-preview-box post-body">${state.composerText.trim() ? formatPostHtml(state.composerText) : '<span style="color:var(--ink-muted);">Nothing to preview yet...</span>'}${state.composerMedia.length ? `<div style="display:flex;gap:8px;overflow-x:auto;margin-top:12px;">${state.composerMedia.map((item) => item.file.type.startsWith("video/") ? `<video src="${escapeHtml(item.previewUrl)}" controls style="max-width:180px;max-height:150px;border-radius:10px;"></video>` : `<img src="${escapeHtml(item.previewUrl)}" alt="Attachment preview" style="max-width:180px;max-height:150px;object-fit:cover;border-radius:10px;">`).join("")}</div>` : ""}${state.composerPoll ? `<div style="border:1px solid var(--border-light);border-radius:12px;padding:12px;margin-top:12px;"><strong>${escapeHtml(state.composerPollQuestion || "Poll question")}</strong>${state.composerPollOptions.filter(Boolean).map((option) => `<div style="padding:8px;border:1px solid var(--border-light);border-radius:8px;margin-top:6px;">${escapeHtml(option || "Option")}</div>`).join("")}</div>` : ""}</div>`
+            ? `<div class="composer-preview-box post-body">${state.composerText.trim() ? formatPostHtml(state.composerText) : '<span style="color:var(--ink-muted);">Nothing to preview yet...</span>'}${state.composerPoll ? `<div style="border:1px solid var(--border-light);border-radius:12px;padding:12px;margin-top:12px;"><strong>${escapeHtml(state.composerPollQuestion || "Poll question")}</strong>${state.composerPollOptions.filter(Boolean).map((option) => `<div style="padding:8px;border:1px solid var(--border-light);border-radius:8px;margin-top:6px;">${escapeHtml(option || "Option")}</div>`).join("")}</div>` : ""}</div>`
             : `<div class="composer-edit-area">
               <div id="postComposerInput" class="composer-textarea post-body" contenteditable="true" role="textbox" aria-multiline="true" data-placeholder="Start a thread...">${state.composerText ? formatPostHtml(state.composerText) : ""}</div>
               <div id="composerMentionSuggestions" class="mention-suggestions" role="listbox" aria-label="Mention suggestions" hidden></div>
@@ -3486,7 +3495,6 @@
           <input type="file" id="composerCameraInput" accept="image/*" capture="environment" hidden disabled>
           <input type="file" id="composerGifInput" accept=".gif,image/gif" hidden disabled>
           <input type="file" id="composerStickerInput" accept="image/*" hidden disabled>
-          ${!state.composerPreview && state.composerMedia.length ? `<div style="display:flex;gap:8px;overflow-x:auto;margin-top:8px;">${state.composerMedia.map((item, index) => `<div style="position:relative;">${item.file.type.startsWith("video/") ? `<video src="${escapeHtml(item.previewUrl)}" muted style="width:82px;height:72px;object-fit:cover;border-radius:9px;"></video>` : `<img src="${escapeHtml(item.previewUrl)}" alt="Attachment" style="width:82px;height:72px;object-fit:cover;border-radius:9px;">`}<button type="button" class="btn btn-ghost btn-sm" data-remove-media="${index}" aria-label="Remove attachment" style="position:absolute;right:2px;top:2px;padding:2px 6px;background:var(--bg-elevated);">×</button></div>`).join("")}</div>` : ""}
           ${state.composerPoll ? `<div style="border:1px solid var(--border-light);border-radius:12px;padding:12px;margin-top:10px;">
             <input id="composerPollQuestion" class="field-input" maxlength="180" placeholder="Ask a poll question" value="${escapeHtml(state.composerPollQuestion)}">
             ${state.composerPollOptions.map((option, index) => `<input class="field-input composer-poll-option" data-poll-option="${index}" maxlength="80" placeholder="Option ${index + 1}" value="${escapeHtml(option)}" style="margin-top:7px;">`).join("")}
@@ -3721,7 +3729,6 @@
             ${suggestedPeopleHtml}
             ${composerHtml}
             <div>${state.dashTab === "profile" ? `<div class="prof-head">
-              ${profCover ? `<img src="${escapeHtml(profCover)}" alt="Profile cover" style="width:100%;height:130px;object-fit:cover;border-radius:12px;">` : ""}
               <div class="account-hero-avatar">${renderAvatar(profName, profPhoto)}</div>
               <div style="flex:1; min-width:180px;">
                 <strong style="font-size:20px; display:block;">${escapeHtml(profName)}</strong>
@@ -3823,6 +3830,17 @@
       }
     });
     container.querySelectorAll("[data-start-message]").forEach((el) => el.addEventListener("click", () => openDirectConversation(el.dataset.startMessage)));
+    const messageInboxSearch = document.getElementById("messageInboxSearch");
+    if (messageInboxSearch) messageInboxSearch.addEventListener("input", (event) => {
+      state.messageSearch = event.target.value;
+      const caret = event.target.selectionStart;
+      renderDashboard();
+      const next = document.getElementById("messageInboxSearch");
+      if (next) {
+        next.focus();
+        next.setSelectionRange(caret, caret);
+      }
+    });
     const messageInput = document.getElementById("messageComposerInput");
     if (messageInput) messageInput.addEventListener("input", () => {
       state.messageDraft = messageInput.value;
