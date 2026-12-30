@@ -44,6 +44,8 @@
     demoSlot: "11:00 AM IST",
     currentUser: null,
     firebaseReady: false,
+    webPushEnabled: false,
+    webPushStatusLoaded: false,
     showConfigBox: false,
     activeView: "landing",
     dashTab: "feed",
@@ -1212,11 +1214,15 @@
           state.currentUser = user || null;
           if (previousUid && user && previousUid !== user.uid) {
             recentlyPublishedPostKeys.clear();
+            state.webPushEnabled = false;
+            state.webPushStatusLoaded = false;
           }
           syncAuthUI();
           if (user) {
-            if (new URLSearchParams(window.location.search).get("open") === "messages") {
-              state.dashTab = "messages";
+            const notificationDestination = new URLSearchParams(window.location.search).get("open");
+            if (notificationDestination === "messages" || notificationDestination === "activity") {
+              state.dashTab = notificationDestination;
+              if (notificationDestination === "activity") state.activityTab = "notifications";
               try { history.replaceState(null, "", "#dashboard"); } catch (err) {
                 console.warn("[ChatLedger] Could not clear notification navigation parameters:", err);
               }
@@ -1275,6 +1281,8 @@
             }
             state.stories = [];
             state.postsMode = "local";
+            state.webPushEnabled = false;
+            state.webPushStatusLoaded = false;
             if (state.activeView === "dashboard") renderDashboard();
           }
         });
@@ -1536,9 +1544,26 @@
       }
       firestoreDb = db;
       if (bridge.restorePush) {
-        bridge.restorePush(state.currentUser.uid).catch((err) => {
+        const uid = state.currentUser.uid;
+        state.webPushStatusLoaded = false;
+        bridge.restorePush(uid).then((enabled) => {
+          if (state.currentUser?.uid !== uid) return;
+          state.webPushEnabled = Boolean(enabled);
+          state.webPushStatusLoaded = true;
+          if (state.dashTab === "settings") scheduleDashboardRender();
+        }).catch((err) => {
           console.error("[ChatLedger] Could not restore browser push listener:", err);
+          if (state.currentUser?.uid !== uid) return;
+          state.webPushEnabled = false;
+          state.webPushStatusLoaded = true;
+          if (state.dashTab === "settings") {
+            showToast("Push notification status could not be loaded.");
+            scheduleDashboardRender();
+          }
         });
+      } else {
+        state.webPushEnabled = false;
+        state.webPushStatusLoaded = true;
       }
       state.postsMode = "firestore";
       watchCommunities();
@@ -3016,6 +3041,11 @@
       `;
       return;
     }
+    const unreadMessageCount = state.conversations.reduce(
+      (total, conversation) => total + Math.max(0, Number(conversation.unreadCounts?.[user.uid] || 0)),
+      0
+    );
+    const unreadMessageLabel = unreadMessageCount > 99 ? "99+" : String(unreadMessageCount);
     const needsSortedPosts = !["activity", "settings", "messages"].includes(state.dashTab);
     const allPosts = needsSortedPosts
       ? [...state.posts].sort((a, b) => (b.createdAtMs || 0) - (a.createdAtMs || 0))
@@ -3326,9 +3356,8 @@
         <h3>Appearance</h3>
         <label><span><strong>Dark mode</strong><small>Use a darker appearance</small></span><input type="checkbox" data-theme-toggle ${document.documentElement.getAttribute("data-theme") === "dark" ? "checked" : ""}></label>
         <h3>Notifications</h3>
+        <label class="push-master-setting"><span><strong>Push notifications</strong><small>Messages and activity alerts on this browser</small></span><input id="webPushToggle" type="checkbox" ${state.webPushEnabled ? "checked" : ""} ${state.webPushStatusLoaded ? "" : "disabled"}></label>
         ${[["message", "Messages"], ["follow", "New followers"], ["followRequest", "Follow requests"], ["like", "Likes"], ["reply", "Replies"], ["mention", "Mentions"], ["repost", "Reposts"]].map(([key, title]) => `<label><span><strong>${title}</strong></span><input type="checkbox" data-notification-pref="${key}" ${(pu.notificationPreferences || {})[key] === false ? "" : "checked"}></label>`).join("")}
-        <button type="button" class="btn btn-secondary btn-sm" id="enableWebPushBtn">Enable push on this browser</button>
-        <button type="button" class="btn btn-ghost btn-sm" id="disableWebPushBtn">Turn off push on this browser</button>
         <h3>About</h3>
         <div class="settings-about">
           <strong>ChatLedger · one community on Android and web</strong>
@@ -3385,7 +3414,7 @@
       <section class="messages-workspace ${activePerson ? "has-active-thread" : ""}" aria-label="Direct messages">
        <aside class="messages-inbox">
          <div class="messages-inbox-heading">
-           <h3>Inbox</h3>
+           <h3>Inbox ${unreadMessageCount ? `<span class="message-inbox-total-badge" aria-label="${unreadMessageCount} unread messages">${unreadMessageLabel}</span>` : ""}</h3>
            <button type="button" class="btn btn-secondary btn-sm" data-new-message>${icon("edit")} New message</button>
          </div>
          <label class="message-search-box">
@@ -3650,7 +3679,7 @@
                 <span class="post-time">· ${formatRelativeTime(post.createdAtMs)}${post.editedAtMs ? " · edited" : ""}</span>
                 ${state.dashTab === "saved" && !isMine ? `<span class="thread-pill" style="margin-top:0;">Saved from ${escapeHtml(post.authorName || "Member")}</span>` : ""}
               </div>
-              ${isMine ? `<button type="button" class="btn btn-ghost btn-sm" data-edit-post="${escapeHtml(post.id)}" style="padding:4px 8px; font-size:12px;">Edit</button><button type="button" class="btn btn-ghost btn-sm" data-archive-post="${escapeHtml(post.id)}" style="padding:4px 8px; font-size:12px;">${(post.archivedBy || []).includes(user.uid) ? "Restore" : "Archive"}</button><button type="button" class="btn btn-ghost btn-sm" data-delete-post="${escapeHtml(post.id)}" style="padding:4px 8px; font-size:12px; color:var(--rose-600);">Delete</button>` : ""}
+              ${isMine ? `<div class="post-owner-actions"><button type="button" class="btn btn-ghost btn-sm" data-edit-post="${escapeHtml(post.id)}">Edit</button><button type="button" class="btn btn-ghost btn-sm" data-archive-post="${escapeHtml(post.id)}">${(post.archivedBy || []).includes(user.uid) ? "Restore" : "Archive"}</button><button type="button" class="btn btn-ghost btn-sm" data-delete-post="${escapeHtml(post.id)}">Delete</button></div>` : ""}
             </div>
 
             ${editing ? `<textarea class="edit-box" id="editBox" maxlength="600">${escapeHtml(state.editing.text)}</textarea>
@@ -3720,7 +3749,7 @@
             <button type="button" class="dash-nav-btn ${state.dashTab === "messages" ? "active" : ""}" data-dash-tab="messages" title="Messages" aria-label="Messages">
               <span class="dash-nav-left">${icon("chat")}</span>
               <span class="dash-nav-label">Messages</span>
-              ${state.conversations.some((conversation) => Number(conversation.unreadCounts?.[user.uid] || 0) > 0) ? '<span class="dash-nav-dot" aria-label="Unread messages"></span>' : ""}
+              ${unreadMessageCount ? `<span class="dash-nav-count" aria-label="${unreadMessageCount} unread messages">${unreadMessageLabel}</span>` : ""}
             </button>
             <button type="button" class="dash-nav-btn" data-compose-nav title="Post" aria-label="Post"><span class="dash-nav-left">${icon("plus")}</span><span class="dash-nav-label">Post</span></button>
             <button type="button" class="dash-nav-btn ${state.dashTab === "activity" ? "active" : ""}" data-dash-tab="activity" title="Activity" aria-label="Activity">
@@ -3997,28 +4026,26 @@
       try { localStorage.setItem("chatledger-theme", next); } catch (err) { console.warn("[ChatLedger] Could not save theme preference:", err); }
       renderDashboard();
     });
-    const enableWebPushBtn = document.getElementById("enableWebPushBtn");
-    if (enableWebPushBtn) enableWebPushBtn.addEventListener("click", async () => {
-      enableWebPushBtn.disabled = true;
+    const webPushToggle = document.getElementById("webPushToggle");
+    if (webPushToggle) webPushToggle.addEventListener("change", async () => {
+      webPushToggle.disabled = true;
       try {
-        await window.CHATLEDGER_FIRESTORE.enablePush(user.uid);
-        showToast("Push notifications enabled for this browser.");
+        if (webPushToggle.checked) {
+          await window.CHATLEDGER_FIRESTORE.enablePush(user.uid);
+        } else {
+          await window.CHATLEDGER_FIRESTORE.disablePush(user.uid);
+        }
+        state.webPushEnabled = webPushToggle.checked;
+        state.webPushStatusLoaded = true;
+        showToast(state.webPushEnabled
+          ? "Push notifications enabled for this browser."
+          : "Push notifications turned off for this browser.");
+        renderDashboard();
       } catch (err) {
-        showToast("Could not enable push notifications: " + ((err && (err.code || err.message)) || "error"));
+        webPushToggle.checked = state.webPushEnabled;
+        showToast("Could not update push notifications: " + ((err && (err.code || err.message)) || "error"));
       } finally {
-        enableWebPushBtn.disabled = false;
-      }
-    });
-    const disableWebPushBtn = document.getElementById("disableWebPushBtn");
-    if (disableWebPushBtn) disableWebPushBtn.addEventListener("click", async () => {
-      disableWebPushBtn.disabled = true;
-      try {
-        await window.CHATLEDGER_FIRESTORE.disablePush(user.uid);
-        showToast("Push notifications turned off for this browser.");
-      } catch (err) {
-        showToast("Could not turn off push notifications: " + ((err && (err.code || err.message)) || "error"));
-      } finally {
-        disableWebPushBtn.disabled = false;
+        if (webPushToggle.isConnected) webPushToggle.disabled = false;
       }
     });
     container.querySelectorAll("[data-notification-pref]").forEach((el) => el.addEventListener("change", async () => {

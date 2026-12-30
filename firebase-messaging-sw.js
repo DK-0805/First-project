@@ -8,9 +8,10 @@ const messaging = firebase.messaging();
 
 messaging.onBackgroundMessage((payload) => {
   const notification = payload.notification || {};
+  const destination = payload.data?.type === "activity" ? "activity" : "messages";
   self.registration.showNotification(notification.title || "ChatLedger", {
     body: notification.body || "You have a new message.",
-    data: { url: "./app.html?open=messages#dashboard" }
+    data: { url: `./app.html?open=${destination}#dashboard` }
   });
 });
 
