@@ -3253,10 +3253,10 @@
         </form>
       </div>` : "";
     const suggestedPeopleHtml = state.dashTab === "feed" && suggestionsHtml.length ? `
-      <section style="padding:12px 0;">
+      <section class="feed-suggestions">
         <strong style="display:block;margin-bottom:8px;">People to follow</strong>
         <div style="display:flex;gap:8px;overflow-x:auto;">
-          ${suggestionsHtml.map((person) => `<div style="flex:0 0 145px;border:1px solid var(--border-light);border-radius:12px;background:var(--bg-elevated);padding:10px;text-align:center;">
+          ${suggestionsHtml.map((person) => `<div class="feed-suggestion-card" style="flex:0 0 145px;padding:10px;text-align:center;">
             <div class="user-avatar" style="width:42px;height:42px;margin:0 auto 6px;">${renderAvatar(person.displayName || "Member", person.photoURL || "")}</div>
             <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;">${escapeHtml(person.displayName || "Member")}</strong>
             ${person.username ? `<span style="display:block;font-size:11px;color:var(--ink-muted);">@${escapeHtml(person.username)}</span>` : ""}
@@ -3538,7 +3538,7 @@
       (!activeCommunity || activeCommunity.members.includes(user.uid))) ? `
       <div class="dash-composer">
         <div class="thread-gutter">
-          <div class="user-avatar" style="width:40px; height:40px;">${renderAvatar(user.displayName || "Member", user.photoURL)}</div>
+          <div class="user-avatar" style="width:var(--feed-avatar-size); height:var(--feed-avatar-size);">${renderAvatar(user.displayName || "Member", user.photoURL)}</div>
           <div class="thread-line"></div>
         </div>
         <div>
@@ -3669,7 +3669,7 @@
       return `
         <article class="thread-post ${state.animatedPostId === post.id ? "thread-post-enter" : ""}" data-post-id="${escapeHtml(post.id)}" data-community-id="${escapeHtml(post.communityId || "")}">
           <div class="thread-gutter">
-            <div class="user-avatar clickable" data-open-profile="${escapeHtml(post.authorUid || "")}" style="width:40px; height:40px;">${renderAvatar(post.authorName, post.authorPhoto)}</div>
+            <div class="user-avatar clickable" data-open-profile="${escapeHtml(post.authorUid || "")}" style="width:var(--feed-avatar-size); height:var(--feed-avatar-size);">${renderAvatar(post.authorName, post.authorPhoto)}</div>
             ${commentsOpen ? `<div class="thread-line"></div>` : ""}
           </div>
           <div style="min-width:0;">
@@ -3738,8 +3738,8 @@
     }).join(""));
 
     container.innerHTML = `
-      <div class="container ${state.dashTab === "messages" ? "dashboard-container-messages" : ""}">
-        <div class="dash-layout ${state.dashTab === "feed" ? "" : "dash-layout-focused"} ${state.dashTab === "messages" ? "dash-layout-messages" : ""}">
+      <div class="container ${state.dashTab === "messages" ? "dashboard-container-messages" : ""} ${state.dashTab === "feed" ? "dashboard-container-home-feed" : ""}">
+        <div class="dash-layout ${state.dashTab === "feed" ? "dash-layout-home-feed" : "dash-layout-focused"} ${state.dashTab === "messages" ? "dash-layout-messages" : ""}">
           <!-- Left Threads Navigation Rail -->
           <aside class="dash-sidebar" aria-label="Dashboard Navigation">
             <button type="button" class="dash-nav-btn ${state.dashTab === "feed" ? "active" : ""}" data-dash-tab="feed" title="Home" aria-label="Home">
@@ -3769,7 +3769,7 @@
           </aside>
 
           <!-- Center Threads Feed Column -->
-          <div class="dash-center-shell">
+          <div class="dash-center-shell ${state.dashTab === "feed" ? "dash-center-shell-home-feed" : ""}">
             <div class="dash-feed-header">
               <div>
                 <h2 style="font-size:20px;">${meta.title}</h2>
@@ -3800,7 +3800,7 @@
             ${storiesHtml}
             ${suggestedPeopleHtml}
             ${composerHtml}
-            <div class="${state.dashTab === "messages" ? "dashboard-message-content" : ""}">${state.dashTab === "profile" ? `<div class="prof-head">
+            <div class="${state.dashTab === "messages" ? "dashboard-message-content" : state.dashTab === "feed" ? "home-feed-posts" : ""}">${state.dashTab === "profile" ? `<div class="prof-head">
               ${profCover ? `<img src="${escapeHtml(profCover)}" alt="Profile cover" style="width:100%;height:130px;object-fit:cover;border-radius:12px;">` : ""}
               <div class="account-hero-avatar">${renderAvatar(profName, profPhoto)}</div>
               <div style="flex:1; min-width:180px;">
@@ -3814,7 +3814,7 @@
               ${isOwnProfile ? `<button type="button" class="btn btn-secondary btn-sm" id="editProfileBtn">Edit profile</button><button type="button" class="btn btn-secondary btn-sm" data-dash-tab="saved">${icon("bookmark")} Saved</button><button type="button" class="btn btn-secondary btn-sm" data-dash-tab="settings" title="Settings" aria-label="Settings">${icon("settings")}</button>` : `<button type="button" class="btn btn-ghost btn-sm" data-about-profile="${escapeHtml(profileUid)}">About</button><button type="button" class="btn btn-secondary btn-sm" data-profile-controls="${escapeHtml(profileUid)}">More</button><button type="button" class="btn ${iFollow ? "btn-secondary" : "btn-primary"} btn-sm" data-follow="${escapeHtml(profileUid)}" ${blockedUids.includes(profileUid) || (pu.blockedUids || []).includes(user.uid) ? "disabled" : ""}>${blockedUids.includes(profileUid) ? "Blocked" : iFollow ? "Unfollow" : state.followRequested ? "Requested" : "Follow"}</button><button type="button" class="btn btn-secondary btn-sm" data-message-user="${escapeHtml(profileUid)}" ${blockedUids.includes(profileUid) || (pu.blockedUids || []).includes(user.uid) ? "disabled" : ""}>${icon("chat")} Message</button>`}
             </div><div class="profile-tabs">${["posts", "replies", "media", "reposts"].map((tab) => `<button type="button" class="profile-tab ${state.profileTab === tab ? "active" : ""}" data-profile-tab="${tab}">${tab.charAt(0).toUpperCase() + tab.slice(1)}</button>`).join("")}</div>` : ""}${messageHtml || activityHtml || settingsHtml || feedBodyHtml}            </div>
             ${state.dashTab === "feed" && state.feedHasMore
-              ? `<div class="feed-load-more"><button type="button" class="btn btn-secondary btn-sm" data-load-more-posts ${state.feedLoadingMore ? "disabled" : ""}>${state.feedLoadingMore ? "Loading…" : "Load older posts"}</button></div>`
+              ? `<div class="feed-load-more home-feed-load-more"><button type="button" class="btn btn-secondary btn-sm" data-load-more-posts ${state.feedLoadingMore ? "disabled" : ""}>${state.feedLoadingMore ? "Loading…" : "Load older posts"}</button></div>`
               : ""}
           </div>
 

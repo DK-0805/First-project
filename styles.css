@@ -58,6 +58,10 @@
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --container: 1240px;
+  --feed-gutter: 16px;
+  --feed-avatar-size: 42px;
+  --feed-column-gap: 12px;
+  --feed-column-max: 680px;
   --header-h: 72px;
   --transition: 0.2s cubic-bezier(0.22, 1, 0.36, 1);
   color-scheme: light;
@@ -4415,6 +4419,164 @@ button.mem-row{cursor:pointer}
 
   .profile-tabs {
     top: var(--header-h);
+  }
+}
+
+.dash-layout-home-feed {
+  grid-template-columns: 52px minmax(0, var(--feed-column-max)) 250px;
+  column-gap: var(--feed-column-gap);
+  justify-content: center;
+}
+
+.dash-center-shell-home-feed {
+  width: 100%;
+  max-width: var(--feed-column-max);
+  margin: 0;
+  justify-self: center;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.dash-center-shell-home-feed > * {
+  margin-block: 0;
+}
+
+.dash-center-shell-home-feed > .dash-feed-header,
+.dash-center-shell-home-feed > .dash-search-bar,
+.dash-center-shell-home-feed > .feed-mode-switch,
+.dash-center-shell-home-feed > .story-strip,
+.dash-center-shell-home-feed > .feed-suggestions,
+.dash-center-shell-home-feed > .dash-composer,
+.dash-center-shell-home-feed > .home-feed-posts,
+.dash-center-shell-home-feed > .home-feed-load-more {
+  border-inline: 0;
+  border-block-end: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.dash-center-shell-home-feed > *:not(:last-child) {
+  border-block-end: 1px solid var(--border-light);
+}
+
+.dash-center-shell-home-feed > .dash-feed-header {
+  padding: 12px var(--feed-gutter);
+}
+
+.dash-center-shell-home-feed > .dash-search-bar {
+  padding-inline: var(--feed-gutter);
+}
+
+.dash-center-shell-home-feed > .feed-mode-switch {
+  gap: var(--feed-column-gap);
+  margin: 0;
+  padding: 0 var(--feed-gutter);
+}
+
+.dash-center-shell-home-feed > .story-strip {
+  gap: 12px;
+  padding: 14px var(--feed-gutter);
+  overflow: visible;
+}
+
+.dash-center-shell-home-feed > .feed-suggestions {
+  padding: 12px var(--feed-gutter);
+}
+
+.feed-suggestion-card {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.dash-center-shell-home-feed > .dash-composer {
+  display: grid;
+  grid-template-columns: var(--feed-avatar-size) minmax(0, 1fr);
+  gap: var(--feed-column-gap);
+  margin: 0;
+  padding: 16px var(--feed-gutter);
+}
+
+.dash-center-shell-home-feed > .dash-composer .thread-gutter,
+.dash-center-shell-home-feed .thread-post .thread-gutter {
+  width: var(--feed-avatar-size);
+}
+
+.dash-center-shell-home-feed > .home-feed-posts {
+  min-width: 0;
+}
+
+.dash-center-shell-home-feed .thread-post {
+  grid-template-columns: var(--feed-avatar-size) minmax(0, 1fr);
+  gap: var(--feed-column-gap);
+  margin: 0;
+  padding: 18px var(--feed-gutter);
+  border: 0;
+}
+
+.dash-center-shell-home-feed .home-feed-posts > .thread-post:not(:last-child) {
+  border-block-end: 1px solid var(--border-light);
+}
+
+.dash-center-shell-home-feed .dash-empty {
+  margin: 0;
+  padding: 38px var(--feed-gutter);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.dash-center-shell-home-feed > .home-feed-load-more {
+  padding: 14px var(--feed-gutter);
+}
+
+@media (min-width: 861px) and (max-width: 1050px) {
+  .dash-layout-home-feed {
+    grid-template-columns: 52px minmax(0, var(--feed-column-max));
+  }
+
+  .dash-layout-home-feed > .dash-aside {
+    display: none;
+  }
+}
+
+@media (max-width: 860px) {
+  #dashboardView > .dashboard-container-home-feed {
+    padding-inline: 0;
+  }
+
+  .dash-layout-home-feed {
+    display: block;
+    width: 100%;
+  }
+
+  .dash-center-shell-home-feed {
+    max-width: none;
+  }
+
+  .dash-center-shell-home-feed > .dash-feed-header {
+    padding-block: 12px;
+  }
+
+  .dash-center-shell-home-feed > .story-strip {
+    margin: 0;
+    padding-block: 12px;
+  }
+
+  .dash-center-shell-home-feed > .dash-composer {
+    grid-template-columns: var(--feed-avatar-size) minmax(0, 1fr);
+    gap: var(--feed-column-gap);
+    padding-block: 14px;
+  }
+
+  .dash-center-shell-home-feed .thread-post {
+    grid-template-columns: var(--feed-avatar-size) minmax(0, 1fr);
+    gap: var(--feed-column-gap);
+    padding-block: 18px;
   }
 }
 
