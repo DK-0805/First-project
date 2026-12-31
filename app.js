@@ -89,6 +89,8 @@
     emojiOpen: false,
     openComments: {},
     posts: [],
+    demoData: null,
+    demoDataLoadError: null,
     stories: [],
     postsMode: "local",
     firestoreError: ""
@@ -133,7 +135,9 @@
     const bridge = window.CHATLEDGER_FIRESTORE;
     const user = state.currentUser;
     if (!bridge || !bridge.markFollowRequestsRead || !user) return;
-    const unread = state.followRequests.filter((request) => request.read !== true);
+    const unread = state.followRequests.filter((request) =>
+      request.read !== true && !request.demoPreview
+    );
     const requestUids = unread
       .map((request) => request.uid)
       .filter((uid) => uid && !pendingRequestReadUids.has(uid));
@@ -1194,6 +1198,137 @@
     String(p.authorUid || "").startsWith("seed-") ||
     String(p.id || "").startsWith("seed-");
 
+  function demoTimestamp(ageMinutes) {
+    const age = Math.max(0, Number(ageMinutes) || 0);
+    return Date.now() - age * 60 * 1000;
+  }
+
+  function normalizeDemoData(data) {
+    if (!data || !Array.isArray(data.users) || !Array.isArray(data.posts) ||
+        !Array.isArray(data.communities) || !Array.isArray(data.conversations)) {
+      throw new Error("demo-data-invalid");
+    }
+    return {
+      ...data,
+      users: data.users.map((person) => ({ ...person, demoPreview: true })),
+      posts: data.posts.map((post) => ({
+        ...post,
+        demoPreview: true,
+        createdAtMs: demoTimestamp(post.ageMinutes),
+        comments: (post.comments || []).map((comment) => ({
+          ...comment,
+          createdAtMs: demoTimestamp(comment.ageMinutes)
+        }))
+      })),
+      followRequests: (data.followRequests || []).map((request) => ({
+        ...request,
+        demoPreview: true,
+        createdAtMs: demoTimestamp(request.ageMinutes)
+      })),
+      communities: data.communities.map((community) => ({
+        ...community,
+        createdAtMs: Date.now() - 30 * 24 * 60 * 60 * 1000,
+        demoPreview: true
+      })),
+      conversations: data.conversations.map((conversation) => ({
+        ...conversation,
+        demoPreview: true,
+        createdAtMs: demoTimestamp(conversation.createdAtAgeMinutes),
+        updatedAtMs: demoTimestamp(conversation.updatedAtAgeMinutes),
+        lastMessageAtMs: demoTimestamp(conversation.lastMessageAgeMinutes),
+        messages: (conversation.messages || []).map((message) => ({
+          ...message,
+          createdAtMs: demoTimestamp(message.ageMinutes)
+        }))
+      }))
+    };
+  }
+
+  function demoPostsFor(communityId = null, viewerUid = state.currentUser?.uid || "") {
+    if (!state.demoData) return [];
+    const viewerSavedIds = new Set((state.demoData.savedPosts || [])
+      .filter((entry) => entry.ownerUid === "__viewer__")
+      .map((entry) => entry.postId));
+    return state.demoData.posts
+      .filter((post) => (post.communityId || null) === (communityId || null))
+      .map((post) => ({
+        ...post,
+        likes: [...(post.likes || [])],
+        saves: viewerSavedIds.has(post.id)
+          ? [...new Set([...(post.saves || []), viewerUid])]
+          : [...(post.saves || [])],
+        reposts: [...(post.reposts || [])],
+        comments: (post.comments || []).map((comment) => ({ ...comment }))
+      }));
+  }
+
+  function demoProfiles() {
+    return state.demoData?.users || [];
+  }
+
+  function demoCommunities() {
+    return state.demoData?.communities || [];
+  }
+
+  function demoFollowRequestsFor(uid) {
+    return (state.demoData?.followRequests || [])
+      .filter((request) => request.targetUid === "__viewer__" &&
+        request.status === "pending")
+      .map((request) => ({ ...request, uid: request.requesterUid, targetUid: uid }));
+  }
+
+  function remapDemoViewerMap(value, viewerUid) {
+    const next = { ...(value || {}) };
+    if (Object.prototype.hasOwnProperty.call(next, "__viewer__")) {
+      next[viewerUid] = next.__viewer__;
+      delete next.__viewer__;
+    }
+    return next;
+  }
+
+  function demoConversationsFor(uid) {
+    return (state.demoData?.conversations || []).map((conversation) => ({
+      ...conversation,
+      participants: (conversation.participants || []).map((participant) =>
+        participant === "__viewer__" ? uid : participant
+      ),
+      participantNames: remapDemoViewerMap(conversation.participantNames, uid),
+      participantPhotos: remapDemoViewerMap(conversation.participantPhotos, uid),
+      unreadCounts: remapDemoViewerMap(conversation.unreadCounts, uid),
+      lastReadAtMs: {
+        [uid]: demoTimestamp(conversation.lastReadAgeMinutes?.__viewer__),
+        ...Object.fromEntries(Object.entries(conversation.lastReadAgeMinutes || {})
+          .filter(([key]) => key !== "__viewer__")
+          .map(([key, age]) => [key, demoTimestamp(age)]))
+      }
+    }));
+  }
+
+  function demoMessagesFor(conversationId, viewerUid) {
+    const conversation = (state.demoData?.conversations || [])
+      .find((item) => item.id === conversationId);
+    return (conversation?.messages || []).map((message) => ({
+      ...message,
+      senderUid: message.senderUid === "__viewer__" ? viewerUid : message.senderUid
+    }));
+  }
+
+  async function loadDemoData() {
+    try {
+      const sourceUrl = new URL("./chatledger_app/assets/demo_data.json", document.baseURI);
+      const response = await fetch(sourceUrl);
+      if (!response.ok) throw new Error(`demo-data-http-${response.status}`);
+      state.demoData = normalizeDemoData(await response.json());
+      applyDemoData();
+    } catch (error) {
+      state.demoDataLoadError = error;
+      console.error("[ChatLedger] Demo preview data could not load:", error);
+      if (state.currentUser && state.activeView === "dashboard") {
+        showToast("Demo preview data could not load.");
+      }
+    }
+  }
+
   function getActiveFirebaseConfig() {
     const base = Object.assign(
       {
@@ -1368,7 +1503,9 @@
       const raw = localStorage.getItem(POSTS_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length) return parsed.filter((p) => !isSample(p));
+        if (Array.isArray(parsed) && parsed.length) {
+          return parsed.filter((post) => !isSample(post) && !post.demoPreview);
+        }
       }
     } catch (e) {}
     const seeded = JSON.parse(JSON.stringify(DEFAULT_COMMUNITY_POSTS));
@@ -1381,9 +1518,61 @@
     try {
       localStorage.setItem(
         POSTS_STORAGE_KEY,
-        JSON.stringify(posts.filter((post) => !post.communityId))
+        JSON.stringify(posts.filter((post) => !post.communityId && !post.demoPreview))
       );
     } catch (e) {}
+  }
+
+  function mergePreviewRecords(liveRecords, previewRecords, key = "id") {
+    const byId = new Map(previewRecords.map((record) => [record[key], record]));
+    for (const record of liveRecords) byId.set(record[key], record);
+    return [...byId.values()];
+  }
+
+  function applyDemoData() {
+    if (!state.demoData) return;
+    const uid = state.currentUser?.uid || "";
+    state.people = mergePreviewRecords(state.people, demoProfiles(), "uid");
+    state.communities = mergePreviewRecords(
+      state.communities || [],
+      demoCommunities()
+    );
+    state.conversations = mergePreviewRecords(
+      state.conversations || [],
+      uid ? demoConversationsFor(uid) : []
+    );
+    state.followRequests = mergePreviewRecords(
+      state.followRequests || [],
+      uid ? demoFollowRequestsFor(uid) : [],
+      "uid"
+    );
+    for (const profile of demoProfiles()) {
+      if (!state.users[profile.uid]) state.users[profile.uid] = profile;
+    }
+
+    if (uid && state.postsMode === "firestore") {
+      syncPostSubscriptions();
+      for (const [key, posts] of postCollections) {
+        const communityId = key === "public" ? null : key.slice("community:".length);
+        postCollections.set(key, mergePostCollections(new Map([
+          ["current", posts],
+          ["demo", demoPostsFor(communityId, uid)]
+        ])));
+      }
+      state.posts = mergePostCollections(postOlderCollections, postCollections);
+    } else if (state.postsMode === "local") {
+      const demoPosts = [
+        ...demoPostsFor(null, uid),
+        ...state.demoData.communities.flatMap((community) =>
+          demoPostsFor(community.id, uid)
+        )
+      ];
+      state.posts = mergePostCollections(new Map([
+        ["local", loadLocalPosts()],
+        ["demo", demoPosts]
+      ]));
+    }
+    if (state.activeView === "dashboard") renderDashboard();
   }
 
   function stopPostSubscriptions() {
@@ -1431,7 +1620,10 @@
       : [
           null,
           ...(state.communities || [])
-            .filter((community) => community.members.includes(state.currentUser.uid))
+            .filter((community) =>
+              community.demoPreview ||
+              community.members.includes(state.currentUser.uid)
+            )
             .map((community) => community.id)
         ];
     const desired = new Map(
@@ -1457,12 +1649,27 @@
     }
     for (const [key, communityId] of desired) {
       if (postsUnsubscribe.has(key)) continue;
+      const demoCommunity = communityId &&
+        state.communities?.some((community) =>
+          community.id === communityId && community.demoPreview
+        );
+      if (demoCommunity) {
+        postCollections.set(key, demoPostsFor(communityId, state.currentUser?.uid || ""));
+        postOlderCollections.delete(key);
+        postCollectionHasMore.set(key, false);
+        postCollectionHasLoadedMore.set(key, true);
+        postsUnsubscribe.set(key, () => {});
+        continue;
+      }
       const unsubscribe = bridge.subscribePosts(
         (docs, isEmpty, fromCache, hasMore) => {
           if (fromCache && isEmpty) return;
           state.postsMode = "firestore";
           state.firestoreError = "";
-          const eligiblePosts = docs.filter((post) => !isSample(post));
+          const eligiblePosts = mergePostCollections(new Map([
+            ["live", docs.filter((post) => !isSample(post))],
+            ["demo", demoPostsFor(communityId, state.currentUser?.uid || "")]
+          ]));
           if (!postCollectionHasLoadedMore.get(key)) {
             postCollectionHasMore.set(key, pageSize !== null && hasMore);
           }
@@ -1487,6 +1694,7 @@
 
   async function loadOlderPosts() {
     if (state.feedLoadingMore || !state.feedHasMore) return;
+    if (state.community?.demoPreview) return;
     const bridge = window.CHATLEDGER_FIRESTORE;
     if (!bridge || !bridge.loadMorePosts) {
       showToast("Older posts are unavailable right now.");
@@ -1499,7 +1707,10 @@
       : [
           null,
           ...(state.communities || [])
-            .filter((community) => community.members.includes(state.currentUser.uid))
+            .filter((community) =>
+              !community.demoPreview &&
+              community.members.includes(state.currentUser.uid)
+            )
             .map((community) => community.id)
         ];
     try {
@@ -1551,6 +1762,12 @@
 
   async function subscribeCommunityPosts() {
     stopPostSubscriptions();
+    if (state.community?.demoPreview) {
+      state.posts = demoPostsFor(state.community.id, state.currentUser?.uid || "");
+      state.postsMode = "firestore";
+      if (state.activeView === "dashboard") renderDashboard();
+      return;
+    }
     state.posts = loadLocalPosts();
     const bridge = window.CHATLEDGER_FIRESTORE;
     if (!bridge || typeof firebase === "undefined" || !firebase.apps.length) {
@@ -1598,7 +1815,7 @@
       }
       if (!state.peopleUnsubscribe && bridge.subscribeUsers) {
         state.peopleUnsubscribe = bridge.subscribeUsers((people) => {
-          state.people = people;
+          state.people = mergePreviewRecords(people, demoProfiles(), "uid");
           if (state.activeView === "dashboard" && !state.showProfileEditor) {
             const editor = document.getElementById("postComposerInput");
             if (editor && document.activeElement === editor) updateMentionSuggestions(editor);
@@ -1626,7 +1843,11 @@
         followRequestsUnsubscribe = bridge.subscribeFollowRequests(
           state.currentUser.uid,
           (items) => {
-            state.followRequests = items;
+            state.followRequests = mergePreviewRecords(
+              items,
+              demoFollowRequestsFor(state.currentUser.uid),
+              "uid"
+            );
             state.followRequestsLoaded = true;
             state.followRequestsLoadError = null;
             if (state.activeView === "dashboard") {
@@ -1648,7 +1869,10 @@
         conversationsUnsubscribe = bridge.subscribeConversations(
           state.currentUser.uid,
           (items) => {
-            state.conversations = items;
+            state.conversations = mergePreviewRecords(
+              items,
+              demoConversationsFor(state.currentUser.uid)
+            );
             if (state.activeView === "dashboard") renderDashboard();
           },
           (err) => {
@@ -1671,6 +1895,7 @@
   state.editing = null;
   const userWatchers = {};
   function watchUserDoc(uid) {
+    if (state.users[uid]?.demoPreview) return;
     if (userWatchers[uid] || !window.CHATLEDGER_FIRESTORE || !window.CHATLEDGER_FIRESTORE.watchUser) return;
     userWatchers[uid] = window.CHATLEDGER_FIRESTORE.watchUser(uid, (d) => {
       state.users[uid] = d;
@@ -1716,6 +1941,11 @@
     const bridge = window.CHATLEDGER_FIRESTORE;
     if (!user || !bridge || !bridge.setProfileListMembership) {
       showToast("Profile controls are unavailable right now.");
+      return Promise.resolve();
+    }
+    if (String(value).startsWith("demo-user-") ||
+        String(value).startsWith("demo-community-")) {
+      showToast("Demo preview controls are read-only.");
       return Promise.resolve();
     }
     return bridge.setProfileListMembership(user.uid, field, value, active)
@@ -1766,6 +1996,10 @@
     if (!user || uid === user.uid) return;
     const own = state.users[user.uid] || {};
     const profile = state.users[uid] || {};
+    if (profile.demoPreview) {
+      showToast("Demo preview profiles are read-only.");
+      return;
+    }
     const entries = [
       ["mutedUids", "Mute user", (own.mutedUids || []).includes(uid)],
       ["restrictedUids", "Restrict", (own.restrictedUids || []).includes(uid)],
@@ -1867,6 +2101,16 @@
     }
     state.conversationMessages = [];
     state.messageDraft = "";
+    if (activeConversation?.demoPreview) {
+      state.conversationMessages = demoMessagesFor(
+        conversationId,
+        state.currentUser.uid
+      );
+      state.dashTab = "messages";
+      state.profileUid = null;
+      renderDashboard();
+      return;
+    }
     conversationMessagesUnsubscribe = window.CHATLEDGER_FIRESTORE.subscribeMessages(
       conversationId,
       (messages) => {
@@ -1952,6 +2196,10 @@
       showToast("This profile is no longer available.");
       return;
     }
+    if (target.demoPreview) {
+      showToast("Demo preview profiles are read-only.");
+      return;
+    }
     try {
       const currentProfile = state.users[user.uid] || {};
       const conversationId = await bridge.createOrGetConversation(
@@ -1982,6 +2230,10 @@
   async function toggleFollow(uid, isFollowing) {
     const me = state.currentUser.uid;
     const target = state.users[uid] || {};
+    if (target.demoPreview) {
+      showToast("Demo preview profiles are read-only.");
+      return;
+    }
     if ((state.users[me]?.blockedUids || []).includes(uid) ||
         (target.blockedUids || []).includes(me)) {
       showToast("Following is unavailable because one account is blocked.");
@@ -2216,9 +2468,11 @@
     if (communitiesUnsubscribe) return;
     communitiesUnsubscribe = window.CHATLEDGER_FIRESTORE.subscribeCommunities(
       (list) => {
-        state.communities = list;
+        state.communities = mergePreviewRecords(list, demoCommunities());
         if (state.community) {
-          state.community = list.find((item) => item.id === state.community.id) || null;
+          state.community = state.communities.find(
+            (item) => item.id === state.community.id
+          ) || null;
         }
         syncPostSubscriptions();
         if (state.activeView === "dashboard") renderDashboard();
@@ -2232,7 +2486,13 @@
     state.community = c;
     state.posts = [];
     state.dashSearch = "";
-    window.CHATLEDGER_FIRESTORE.setScope(c ? c.id : null);
+    window.CHATLEDGER_FIRESTORE?.setScope?.(c ? c.id : null);
+    if (c?.demoPreview) {
+      state.posts = demoPostsFor(c.id, state.currentUser?.uid || "");
+      state.postsMode = "firestore";
+      renderDashboard();
+      return;
+    }
     if (c && c.isPrivate && !c.members.includes(state.currentUser.uid)) {
       state.postsMode = "firestore";
       renderDashboard();
@@ -2247,6 +2507,7 @@
     const db = window.CHATLEDGER_FIRESTORE;
     if (!communitiesUnsubscribe) return showToast("Database not connected yet.");
     const c = (state.communities || []).find((x) => x.id === id);
+    if (c?.demoPreview) return showToast("Demo preview communities are read-only.");
     try {
       if (kind === "create") {
         const name = (state.newName || "").trim();
@@ -2309,13 +2570,14 @@
             <span class="com-card-copy">
               <strong>${escapeHtml(c.name)}</strong>
               <span class="com-meta">${escapeHtml(c.description || "A place for members to connect.")}</span>
-              <span class="com-visibility">${c.isPrivate ? "Private · join to view posts" : "Public · open to explore"}</span>
+              <span class="com-visibility">${c.demoPreview ? "Demo preview · read-only" : c.isPrivate ? "Private · join to view posts" : "Public · open to explore"}</span>
               <span class="com-card-details">${c.members.length} members · created ${escapeHtml(c.createdAtMs ? new Date(c.createdAtMs).toLocaleDateString() : "date unavailable")} · by ${escapeHtml(owner?.displayName || "ChatLedger member")} · ${admins.length} admin${admins.length === 1 ? "" : "s"}</span>
             </span>
           </button>
           <div class="com-actions">
-            <button type="button" class="btn btn-ghost btn-sm" data-mute-community="${escapeHtml(c.id)}">${mutedCommunityIds.includes(c.id) ? "Unmute" : "Mute"}</button>
-            ${joined && c.ownerUid !== uid
+            ${c.demoPreview ? `<span class="com-meta">Preview</span>` : `<button type="button" class="btn btn-ghost btn-sm" data-mute-community="${escapeHtml(c.id)}">${mutedCommunityIds.includes(c.id) ? "Unmute" : "Mute"}</button>`}
+            ${c.demoPreview ? ""
+              : joined && c.ownerUid !== uid
               ? `<button type="button" class="btn btn-ghost btn-sm" data-com="leave" data-id="${escapeHtml(c.id)}">Leave</button>`
               : !joined
                 ? `<button type="button" class="btn btn-primary btn-sm" data-com="join" data-id="${escapeHtml(c.id)}">Join</button>`
@@ -2740,6 +3002,10 @@
   async function publishCommunityPost() {
     const user = state.currentUser;
     if (!user) return;
+    if (state.community?.demoPreview) {
+      showToast("Demo preview communities are read-only.");
+      return;
+    }
     const text = state.composerText.trim();
     if (text.length > 600) return showToast("Posts are limited to 600 characters.");
     const pollQuestion = state.composerPollQuestion.trim();
@@ -2826,6 +3092,10 @@
       (p) => p.id === postId && (p.communityId || null) === communityId
     );
     if (!post) return;
+    if (post.demoPreview) {
+      showToast("Demo preview posts are read-only.");
+      return;
+    }
     const arr = Array.isArray(post[field]) ? [...post[field]] : [];
     const exists = arr.includes(user.uid);
     post[field] = exists ? arr.filter((id) => id !== user.uid) : [...arr, user.uid];
@@ -2862,6 +3132,10 @@
       (p) => p.id === postId && (p.communityId || null) === communityId
     );
     if (!post) return;
+    if (post.demoPreview) {
+      showToast("Demo preview posts are read-only.");
+      return;
+    }
     const comment = {
       id: "c-" + Date.now() + "-" + Math.random().toString(36).slice(2, 5),
       authorUid: user.uid,
@@ -3155,7 +3429,7 @@
         <div><strong>Created</strong><span>${escapeHtml(activeCommunity.createdAtMs ? new Date(activeCommunity.createdAtMs).toLocaleDateString() : "Date unavailable")}</span></div>
         <div><strong>Members</strong><span>${activeCommunity.members.length}</span></div>
         <div><strong>Visibility</strong><span>${activeCommunity.isPrivate ? "Private · join to see posts" : "Public · anyone can explore posts"}</span></div>
-        ${!activeCommunity.members.includes(user.uid) ? `<div class="community-join-action"><button type="button" class="btn btn-primary btn-sm" data-com="join" data-id="${escapeHtml(activeCommunity.id)}">Join community</button></div>` : ""}
+        ${!activeCommunity.members.includes(user.uid) ? `<div class="community-join-action">${activeCommunity.demoPreview ? `<span class="com-meta">Demo preview · read-only</span>` : `<button type="button" class="btn btn-primary btn-sm" data-com="join" data-id="${escapeHtml(activeCommunity.id)}">Join community</button>`}</div>` : ""}
       </section>` : "";
     const profilePosts = state.dashTab === "profile" ? allPosts.filter((p) =>
       p.authorUid === profileUid && !(p.archivedBy || []).includes(profileUid)
@@ -3313,7 +3587,7 @@
             <div class="user-avatar" style="width:42px;height:42px;margin:0 auto 6px;">${renderAvatar(person.displayName || "Member", person.photoURL || "")}</div>
             <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;">${escapeHtml(person.displayName || "Member")}</strong>
             ${person.username ? `<span style="display:block;font-size:11px;color:var(--ink-muted);">@${escapeHtml(person.username)}</span>` : ""}
-            <button type="button" class="btn btn-secondary btn-sm" data-follow-suggest="${escapeHtml(person.uid)}" style="margin-top:7px;">Follow</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-follow-suggest="${escapeHtml(person.uid)}" style="margin-top:7px;" ${person.demoPreview ? "disabled" : ""}>${person.demoPreview ? "Demo" : "Follow"}</button>
           </div>`).join("")}
         </div>
       </section>` : "";
@@ -3340,11 +3614,11 @@
         ? state.followRequests.map((request) => `<div class="activity-row">
             <button type="button" class="activity-person" data-open-profile="${escapeHtml(request.uid)}">
               <span class="user-avatar">${renderAvatar(request.displayName || "Member", request.photoURL || "")}</span>
-              <span><strong>${escapeHtml(request.displayName || "Member")}</strong><small>Requested to follow you</small></span>
+              <span><strong>${escapeHtml(request.displayName || "Member")}</strong><small>${request.demoPreview ? "Demo follow request · read-only" : "Requested to follow you"}</small></span>
             </button>
             <span class="activity-actions">
-              <button type="button" class="btn btn-secondary btn-sm" data-reject-request="${escapeHtml(request.uid)}" ${state.pendingFollowRequestActions[request.uid] ? "disabled" : ""}>${state.pendingFollowRequestActions[request.uid] === "reject" ? "Declining…" : "Decline"}</button>
-              <button type="button" class="btn btn-primary btn-sm" data-approve-request="${escapeHtml(request.uid)}" ${state.pendingFollowRequestActions[request.uid] ? "disabled" : ""}>${state.pendingFollowRequestActions[request.uid] === "accept" ? "Accepting…" : "Accept"}</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-reject-request="${escapeHtml(request.uid)}" ${request.demoPreview || state.pendingFollowRequestActions[request.uid] ? "disabled" : ""}>${state.pendingFollowRequestActions[request.uid] === "reject" ? "Declining…" : "Decline"}</button>
+              <button type="button" class="btn btn-primary btn-sm" data-approve-request="${escapeHtml(request.uid)}" ${request.demoPreview || state.pendingFollowRequestActions[request.uid] ? "disabled" : ""}>${state.pendingFollowRequestActions[request.uid] === "accept" ? "Accepting…" : "Accept"}</button>
             </span>
           </div>`).join("")
         : `<div class="dash-empty"><h3>No follow requests yet</h3><p>Requests to follow you will appear here.</p></div>`)
@@ -3355,7 +3629,7 @@
                 <span class="user-avatar">${renderAvatar(person.displayName || "Member", person.photoURL || "")}</span>
                 <span><strong>${escapeHtml(person.displayName || "Member")}</strong><small>${person.username ? `@${escapeHtml(person.username)}` : "Suggested for you"}</small></span>
               </button>
-              <button type="button" class="btn btn-secondary btn-sm" data-follow-suggest="${escapeHtml(person.uid)}">Follow</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-follow-suggest="${escapeHtml(person.uid)}" ${person.demoPreview ? "disabled" : ""}>${person.demoPreview ? "Demo" : "Follow"}</button>
             </div>`).join("")
           : `<div class="dash-empty"><h3>No suggestions yet</h3><p>New people to follow will appear here.</p></div>`)
         : state.activityTab === "notifications"
@@ -3396,6 +3670,7 @@
         <button type="button" data-manage-profile-list="restrictedUids">Restricted users <span>${restrictedUids.length} people</span></button>
         <button type="button" data-manage-profile-list="blockedUids">Blocked users <span>${blockedUids.length} people</span></button>
         <button type="button" data-manage-profile-list="mutedCommunityIds">Muted communities <span>${mutedCommunityIds.length} communities</span></button>
+        ${state.demoData ? `<h3>Demo preview · read-only</h3><p class="com-meta">${state.demoData.users.length} sample users · ${state.demoData.posts.length} posts with likes and comments · ${state.demoData.followRequests.filter((request) => request.status === "pending").length} pending plus accepted/declined follow-request examples · ${state.demoData.savedPosts.length} saved-post examples · ${state.demoData.communities.length} communities · ${state.demoData.conversations.length} one-to-one chats · ${state.demoData.users.reduce((sum, profile) => sum + (profile.mutedUids || []).length, 0)} muted-user links · ${state.demoData.users.reduce((sum, profile) => sum + (profile.blockedUids || []).length, 0)} blocked-user links. Sample controls belong to demo profiles and do not change your account.</p>` : ""}
         <label><span><strong>Require follow approval</strong><small>New follows wait for your approval</small></span><input type="checkbox" data-private-toggle ${pu.isPrivate ? "checked" : ""}></label>
         <div class="profile-status-editor">
           <div class="profile-status-heading">
@@ -3460,6 +3735,7 @@
     const activePerson = state.activeConversationUser;
     const messageSearchQuery = state.newMessageQuery.trim().toLowerCase();
     const newMessagePeople = state.people.filter((person) =>
+      !person.demoPreview &&
       person.uid !== user.uid &&
       `${person.displayName || ""} ${person.username || ""}`.toLowerCase().includes(messageSearchQuery)
     );
@@ -3497,7 +3773,7 @@
                <span class="user-avatar">${renderAvatar(name, photo)}</span>
                <span class="message-inbox-copy">
                  <strong>${escapeHtml(name)}</strong>
-                 <small>${escapeHtml(preview)}</small>
+                 <small>${conversation.demoPreview ? "Demo preview · " : ""}${escapeHtml(preview)}</small>
                </span>
                <span class="message-inbox-meta">
                  <small>${conversation.lastMessageAtMs ? formatRelativeTime(conversation.lastMessageAtMs) : ""}</small>
@@ -3512,7 +3788,7 @@
            <header class="message-thread-header">
              <button type="button" class="message-back-inbox btn btn-ghost btn-sm" data-message-inbox-back aria-label="Back to inbox">${icon("back")} Inbox</button>
              <button type="button" class="user-avatar clickable" data-open-profile="${escapeHtml(activePerson.uid)}">${renderAvatar(activePerson.displayName, activePerson.photoURL)}</button>
-             <div><strong>${escapeHtml(activePerson.displayName || "Member")}</strong><small>Private conversation</small></div>
+             <div><strong>${escapeHtml(activePerson.displayName || "Member")}</strong><small>${activeConversation?.demoPreview ? "Demo preview · read-only" : "Private conversation"}</small></div>
            </header>
            <div class="message-thread-list" id="messageThreadList">
              ${state.conversationMessages.length ? state.conversationMessages.map((message) => {
@@ -3530,10 +3806,12 @@
                </div>`;
              }).join("") : `<div class="message-thread-empty">Say hello to start the conversation.</div>`}
            </div>
-           <form class="message-composer" id="messageComposerForm">
+           ${activeConversation?.demoPreview
+             ? `<div class="message-composer message-demo-readonly">Demo preview · this conversation is read-only.</div>`
+             : `<form class="message-composer" id="messageComposerForm">
              <textarea id="messageComposerInput" maxlength="2000" rows="1" placeholder="Write a message..." required>${escapeHtml(state.messageDraft)}</textarea>
              <button type="submit" class="btn btn-primary btn-sm" aria-label="Send message" ${state.sendingMessage ? "disabled" : ""}>${icon("share")} Send</button>
-           </form>
+           </form>`}
          ` : `<div class="message-thread-placeholder"><span>${icon("chat")}</span><h3>Your conversations</h3><p>Select a chat or start a new one. Messages are private between the two participants.</p><button type="button" class="btn btn-primary btn-sm" data-new-message>New message</button></div>`}
        </section>
       </section>
@@ -3727,6 +4005,7 @@
       const isLiked = likesArr.includes(user.uid);
       const isSaved = savesArr.includes(user.uid);
       const isMine = post.authorUid === user.uid;
+      const isDemoPreview = post.demoPreview === true;
       const isFollowingAuthor = Array.isArray(ownControls.following) &&
         ownControls.following.includes(post.authorUid);
       const hasFollowRequest = Boolean(state.authorFollowRequests[post.authorUid]);
@@ -3734,11 +4013,11 @@
       const editing = state.editing && state.editing.id === post.id;
 
       return `
-        <article class="thread-post ${state.animatedPostId === post.id ? "thread-post-enter" : ""}" data-post-id="${escapeHtml(post.id)}" data-community-id="${escapeHtml(post.communityId || "")}">
+        <article class="thread-post ${state.animatedPostId === post.id ? "thread-post-enter" : ""} ${isDemoPreview ? "thread-post-demo" : ""}" data-post-id="${escapeHtml(post.id)}" data-community-id="${escapeHtml(post.communityId || "")}">
           <div class="thread-gutter">
             <div class="post-avatar-control">
               <button type="button" class="user-avatar clickable" data-open-profile="${escapeHtml(post.authorUid || "")}" style="width:var(--feed-avatar-size); height:var(--feed-avatar-size);" aria-label="Visit ${escapeHtml(post.authorName || "profile")}">${renderAvatar(post.authorName, post.authorPhoto)}</button>
-              ${!isMine && post.authorUid ? `<details class="post-avatar-menu">
+              ${!isMine && post.authorUid && !isDemoPreview ? `<details class="post-avatar-menu">
                 <summary class="post-avatar-follow-badge" aria-label="Follow or visit profile" title="Follow or visit profile">${isFollowingAuthor ? icon("check") : icon("plus")}</summary>
                 <div class="post-avatar-popover" role="group" aria-label="Post author actions">
                   <button type="button" data-post-follow="${escapeHtml(post.authorUid)}" data-following="${isFollowingAuthor}" data-follow-requested="${hasFollowRequest}">${hasFollowRequest ? "Cancel request" : isFollowingAuthor ? "Unfollow" : "Follow"}</button>
@@ -3753,6 +4032,7 @@
               <div class="post-author-meta">
                 <span class="post-author-name clickable" data-open-profile="${escapeHtml(post.authorUid || "")}">${escapeHtml(post.authorName || "Member")}</span>
                 <span class="post-time">· ${formatRelativeTime(post.createdAtMs)}${post.editedAtMs ? " · edited" : ""}</span>
+                ${isDemoPreview ? `<span class="thread-pill" style="margin-top:0;">Demo preview</span>` : ""}
                 ${state.dashTab === "saved" && !isMine ? `<span class="thread-pill" style="margin-top:0;">Saved from ${escapeHtml(post.authorName || "Member")}</span>` : ""}
               </div>
               ${isMine ? `<div class="post-owner-actions"><button type="button" class="btn btn-ghost btn-sm" data-edit-post="${escapeHtml(post.id)}">Edit</button><button type="button" class="btn btn-ghost btn-sm" data-archive-post="${escapeHtml(post.id)}">${(post.archivedBy || []).includes(user.uid) ? "Restore" : "Archive"}</button><button type="button" class="btn btn-ghost btn-sm" data-delete-post="${escapeHtml(post.id)}">Delete</button></div>` : ""}
@@ -3764,7 +4044,7 @@
             ${renderPostPoll(post)}
 
             <div class="post-actions">
-              <button type="button" class="post-action-btn ${isLiked ? "liked" : ""}" data-like-post="${escapeHtml(post.id)}" title="Like post" aria-label="${isLiked ? "Unlike post" : "Like post"} (${likesArr.length})">
+              <button type="button" class="post-action-btn ${isLiked ? "liked" : ""}" data-like-post="${escapeHtml(post.id)}" title="${isDemoPreview ? "Demo preview is read-only" : "Like post"}" aria-label="${isLiked ? "Unlike post" : "Like post"} (${likesArr.length})" ${isDemoPreview ? "disabled" : ""}>
                 <span>${isLiked ? icon("heart", "currentColor") : icon("heart")}</span>
                 <span>${likesArr.length}</span>
               </button>
@@ -3772,11 +4052,11 @@
                 <span>${icon("chat")}</span>
                 <span>${commentsArr.length}</span>
               </button>
-              <button type="button" class="post-action-btn ${isSaved ? "saved" : ""}" data-save-post="${escapeHtml(post.id)}" title="Save post to Saved screen" aria-label="${isSaved ? "Remove saved post" : "Save post"} (${savesArr.length})">
+              <button type="button" class="post-action-btn ${isSaved ? "saved" : ""}" data-save-post="${escapeHtml(post.id)}" title="${isDemoPreview ? "Demo preview is read-only" : "Save post to Saved screen"}" aria-label="${isSaved ? "Remove saved post" : "Save post"} (${savesArr.length})" ${isDemoPreview ? "disabled" : ""}>
                 <span>${isSaved ? icon("bookmark", "currentColor") : icon("bookmark")}</span>
                 <span class="mono">${savesArr.length}</span>
               </button>
-              <button type="button" class="post-action-btn ${(post.reposts || []).includes(user.uid) ? "saved" : ""}" data-repost-post="${escapeHtml(post.id)}" title="Repost" aria-label="${(post.reposts || []).includes(user.uid) ? "Undo repost" : "Repost"} (${(post.reposts || []).length})">
+              <button type="button" class="post-action-btn ${(post.reposts || []).includes(user.uid) ? "saved" : ""}" data-repost-post="${escapeHtml(post.id)}" title="${isDemoPreview ? "Demo preview is read-only" : "Repost"}" aria-label="${(post.reposts || []).includes(user.uid) ? "Undo repost" : "Repost"} (${(post.reposts || []).length})" ${isDemoPreview ? "disabled" : ""}>
                 <span>${icon("repeat")}</span><span>${(post.reposts || []).length}</span>
               </button>
               <button type="button" class="post-action-btn" data-share-post="${escapeHtml(post.id)}" title="Share post" aria-label="Share post">
@@ -3795,14 +4075,16 @@
                         <span style="font-size:11px; color:var(--ink-muted);">${formatRelativeTime(c.createdAtMs)}</span>
                       </div>
                       <div style="font-size:13px; color:var(--ink-primary);">${formatPostHtml(c.text)}</div>
-                        <button type="button" class="comment-like ${(c.likes || []).includes(user.uid) ? "liked" : ""}" data-like-comment="${escapeHtml(c.id)}" data-post="${escapeHtml(post.id)}">${(c.likes || []).includes(user.uid) ? icon("heart", "currentColor") : icon("heart")} ${(c.likes || []).length}</button>
+                        <button type="button" class="comment-like ${(c.likes || []).includes(user.uid) ? "liked" : ""}" data-like-comment="${escapeHtml(c.id)}" data-post="${escapeHtml(post.id)}" ${isDemoPreview ? "disabled" : ""}>${(c.likes || []).includes(user.uid) ? icon("heart", "currentColor") : icon("heart")} ${(c.likes || []).length}</button>
                     </div>
                   </div>
                 `).join("")}
                 ${((postOwner.blockedUids || []).includes(user.uid) ||
                     (postOwner.restrictedUids || []).includes(user.uid))
                   ? `<p class="com-meta">This profile has limited who can reply.</p>`
-                  : `<form class="comment-form" data-comment-form="${escapeHtml(post.id)}">
+                  : isDemoPreview
+                    ? `<p class="com-meta">Demo preview · replies are read-only.</p>`
+                    : `<form class="comment-form" data-comment-form="${escapeHtml(post.id)}">
                       <input type="text" class="field-input" style="padding:8px 11px; font-size:13px;" placeholder="Reply to ${escapeHtml(post.authorName)}..." required />
                       <button type="submit" class="btn btn-primary btn-sm">Reply</button>
                     </form>`}
@@ -3853,14 +4135,16 @@
               </div>
               ${activeCommunity ? `<div class="community-header-actions">
                 <button type="button" class="btn btn-secondary btn-sm" data-members="${escapeHtml(activeCommunity.id)}">${icon("users")} ${activeCommunity.members.length} members</button>
-                <details class="community-overflow-menu">
+                ${activeCommunity.demoPreview
+                  ? `<span class="com-meta">Demo preview · read-only</span>`
+                  : `<details class="community-overflow-menu">
                   <summary class="community-overflow-trigger" aria-label="Community options" title="Community options">${icon("more")}</summary>
                   <div class="community-overflow-actions" role="group" aria-label="Community options">
                     ${activeCommunity.members.includes(user.uid) && activeCommunity.ownerUid !== user.uid ? `<button type="button" data-com="leave" data-id="${escapeHtml(activeCommunity.id)}">Leave community</button>` : ""}
                     <button type="button" data-mute-community="${escapeHtml(activeCommunity.id)}">${mutedCommunityIds.includes(activeCommunity.id) ? "Unmute community" : "Mute community"}</button>
                     ${activeCommunity.members.includes(user.uid) && (activeCommunity.ownerUid === user.uid || activeCommunityAdmins.includes(user.uid)) ? `<button type="button" data-community-settings="${escapeHtml(activeCommunity.id)}">Community settings</button>` : ""}
                   </div>
-                </details>
+                </details>`}
               </div>` : ""}
             </div>`}
             ${activeCommunityInfoHtml}
@@ -3891,12 +4175,13 @@
               <div style="flex:1; min-width:180px;">
                 <strong style="font-size:20px; display:block;">${escapeHtml(profName)}</strong>
                 ${profUsername ? `<span style="font-size:13px;color:var(--ink-muted);">@${escapeHtml(profUsername)}</span>` : ""}
+                ${pu.demoPreview ? `<p class="com-meta">Demo profile · read-only${(pu.mutedUids || []).length || (pu.blockedUids || []).length || (pu.mutedCommunityIds || []).length ? ` · ${(pu.mutedUids || []).length} muted users · ${(pu.blockedUids || []).length} blocked · ${(pu.mutedCommunityIds || []).length} muted communities in sample` : ""}</p>` : ""}
                 ${profBio ? `<p style="margin:7px 0;color:var(--ink-secondary);">${escapeHtml(profBio)}</p>` : ""}
                 ${pu.profileStatus ? `<p class="profile-status">${escapeHtml(pu.profileStatus)}</p>` : ""}
                 ${profWebsite || profLocation ? `<div style="font-size:12px;color:var(--ink-muted);">${profLocation ? `${escapeHtml(profLocation)} ` : ""}${profWebsite ? `<a href="${escapeHtml(profWebsite)}" target="_blank" rel="noopener noreferrer">${escapeHtml(profWebsite)}</a>` : ""}</div>` : ""}
                 <div class="prof-stats"><div><b>${profilePosts.length}</b><span>Posts</span></div><button type="button" class="profile-stat-button" data-profile-users="followers"><b>${followers.length}</b><span>Followers</span></button><button type="button" class="profile-stat-button" data-profile-users="following"><b>${following.length}</b><span>Following</span></button><div><b>${profileReplies.reduce((sum, post) => sum + post.comments.filter((comment) => comment.authorUid === profileUid).length, 0)}</b><span>Replies</span></div>${isOwnProfile ? `<div><b>${totalLikesReceived}</b><span>Likes received</span></div>` : ""}</div>
               </div>
-              ${isOwnProfile ? `<button type="button" class="btn btn-secondary btn-sm" id="editProfileBtn">Edit profile</button><button type="button" class="btn btn-secondary btn-sm" data-dash-tab="saved">${icon("bookmark")} Saved</button><button type="button" class="btn btn-secondary btn-sm" data-dash-tab="settings" title="Settings" aria-label="Settings">${icon("settings")}</button>` : `<button type="button" class="btn btn-ghost btn-sm" data-about-profile="${escapeHtml(profileUid)}">About</button><button type="button" class="btn btn-secondary btn-sm" data-profile-controls="${escapeHtml(profileUid)}">More</button><button type="button" class="btn ${iFollow ? "btn-secondary" : "btn-primary"} btn-sm" data-follow="${escapeHtml(profileUid)}" ${blockedUids.includes(profileUid) || (pu.blockedUids || []).includes(user.uid) ? "disabled" : ""}>${blockedUids.includes(profileUid) ? "Blocked" : iFollow ? "Unfollow" : state.followRequested ? "Requested" : "Follow"}</button><button type="button" class="btn btn-secondary btn-sm" data-message-user="${escapeHtml(profileUid)}" ${blockedUids.includes(profileUid) || (pu.blockedUids || []).includes(user.uid) ? "disabled" : ""}>${icon("chat")} Message</button>`}
+              ${isOwnProfile ? `<button type="button" class="btn btn-secondary btn-sm" id="editProfileBtn">Edit profile</button><button type="button" class="btn btn-secondary btn-sm" data-dash-tab="saved">${icon("bookmark")} Saved</button><button type="button" class="btn btn-secondary btn-sm" data-dash-tab="settings" title="Settings" aria-label="Settings">${icon("settings")}</button>` : `<button type="button" class="btn btn-ghost btn-sm" data-about-profile="${escapeHtml(profileUid)}">About</button>${pu.demoPreview ? "" : `<button type="button" class="btn btn-secondary btn-sm" data-profile-controls="${escapeHtml(profileUid)}">More</button>`}<button type="button" class="btn ${iFollow ? "btn-secondary" : "btn-primary"} btn-sm" data-follow="${escapeHtml(profileUid)}" ${pu.demoPreview || blockedUids.includes(profileUid) || (pu.blockedUids || []).includes(user.uid) ? "disabled" : ""}>${pu.demoPreview ? "Demo" : blockedUids.includes(profileUid) ? "Blocked" : iFollow ? "Unfollow" : state.followRequested ? "Requested" : "Follow"}</button><button type="button" class="btn btn-secondary btn-sm" data-message-user="${escapeHtml(profileUid)}" ${pu.demoPreview || blockedUids.includes(profileUid) || (pu.blockedUids || []).includes(user.uid) ? "disabled" : ""}>${icon("chat")} Message</button>`}
             </div><div class="profile-tabs">${["posts", "replies", "media", "reposts"].map((tab) => `<button type="button" class="profile-tab ${state.profileTab === tab ? "active" : ""}" data-profile-tab="${tab}">${tab.charAt(0).toUpperCase() + tab.slice(1)}</button>`).join("")}</div>` : ""}${messageHtml || activityHtml || settingsHtml || feedBodyHtml}            </div>
             ${state.dashTab === "feed" && state.feedHasMore
               ? `<div class="feed-load-more home-feed-load-more"><button type="button" class="btn btn-secondary btn-sm" data-load-more-posts ${state.feedLoadingMore ? "disabled" : ""}>${state.feedLoadingMore ? "Loading…" : "Load older posts"}</button></div>`
@@ -5144,6 +5429,7 @@
 
   // Initial renders & Firebase session listener
   state.posts = loadLocalPosts();
+  loadDemoData();
   initFirebaseAuth();
   syncAuthUI();
 
