@@ -3700,6 +3700,12 @@ body.dashboard-feed-chrome-hidden .site-header {
 .com-card-details{color:var(--ink-muted);font-size:11px}
 .com-actions{display:flex;align-items:center;gap:6px;padding:8px 12px 8px 0}
 .community-header-actions{display:flex;align-items:center;gap:8px}
+.community-overflow-menu{position:relative}
+.community-overflow-trigger{display:grid;width:40px;height:40px;place-items:center;border:1px solid var(--border-light);border-radius:10px;background:var(--bg-surface);color:var(--ink-primary);cursor:pointer;list-style:none}
+.community-overflow-trigger::-webkit-details-marker{display:none}
+.community-overflow-actions{position:absolute;z-index:45;inset-inline-end:0;inset-block-start:calc(100% + 6px);display:grid;min-width:180px;padding:4px;border:1px solid var(--border-light);border-radius:9px;background:var(--bg-surface);box-shadow:var(--shadow-md)}
+.community-overflow-actions button{width:100%;padding:9px 10px;border:0;border-radius:6px;background:transparent;color:var(--ink-primary);text-align:start;cursor:pointer}
+.community-overflow-actions button:hover{background:var(--bg-page)}
 .community-detail-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:12px 20px;border-bottom:1px solid var(--border-light);background:var(--bg-surface)}
 .community-detail-summary>div{display:grid;gap:2px;min-width:0}
 .community-detail-summary strong{color:var(--ink-muted);font-size:10px;letter-spacing:.04em;text-transform:uppercase}

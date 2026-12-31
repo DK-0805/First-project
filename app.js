@@ -3028,6 +3028,7 @@
     home: '<path d="M3 11l9-8 9 8M5 10v10h14V10"/>',
     back: '<path d="M15 18l-6-6 6-6M9 12h12"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
+    more: '<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>',
     check: '<path d="m5 12 4 4L19 6"/>',
     checks: '<path d="m2 12 4 4L16 6"/><path d="m9 12 4 4 9-10"/>',
     refresh: '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0111.5-2L20 12M4 12l2.9 5a7 7 0 0011.5-2"/>',
@@ -3154,7 +3155,7 @@
         <div><strong>Created</strong><span>${escapeHtml(activeCommunity.createdAtMs ? new Date(activeCommunity.createdAtMs).toLocaleDateString() : "Date unavailable")}</span></div>
         <div><strong>Members</strong><span>${activeCommunity.members.length}</span></div>
         <div><strong>Visibility</strong><span>${activeCommunity.isPrivate ? "Private · join to see posts" : "Public · anyone can explore posts"}</span></div>
-        <div class="community-join-action">${activeCommunity.members.includes(user.uid) ? activeCommunity.ownerUid !== user.uid ? `<button type="button" class="btn btn-ghost btn-sm" data-com="leave" data-id="${escapeHtml(activeCommunity.id)}">Leave community</button>` : "" : `<button type="button" class="btn btn-primary btn-sm" data-com="join" data-id="${escapeHtml(activeCommunity.id)}">Join community</button>`}<button type="button" class="btn btn-ghost btn-sm" data-mute-community="${escapeHtml(activeCommunity.id)}">${mutedCommunityIds.includes(activeCommunity.id) ? "Unmute community" : "Mute community"}</button></div>
+        ${!activeCommunity.members.includes(user.uid) ? `<div class="community-join-action"><button type="button" class="btn btn-primary btn-sm" data-com="join" data-id="${escapeHtml(activeCommunity.id)}">Join community</button></div>` : ""}
       </section>` : "";
     const profilePosts = state.dashTab === "profile" ? allPosts.filter((p) =>
       p.authorUid === profileUid && !(p.archivedBy || []).includes(profileUid)
@@ -3850,7 +3851,17 @@
                 <h2 style="font-size:20px;">${escapeHtml(activeCommunity?.name || meta.title)}</h2>
                 <p style="font-size:13px; color:var(--ink-secondary);">${escapeHtml(activeCommunity?.description || meta.desc)}</p>
               </div>
-              ${activeCommunity ? `<div class="community-header-actions"><button type="button" class="btn btn-secondary btn-sm" data-members="${escapeHtml(activeCommunity.id)}">${icon("users")} ${activeCommunity.members.length} members</button>${activeCommunity.members.includes(user.uid) && (activeCommunity.ownerUid === user.uid || activeCommunityAdmins.includes(user.uid)) ? `<button type="button" class="btn btn-secondary btn-sm" data-community-settings="${escapeHtml(activeCommunity.id)}" aria-label="Community settings" title="Community settings">${icon("settings")}</button>` : ""}</div>` : ""}
+              ${activeCommunity ? `<div class="community-header-actions">
+                <button type="button" class="btn btn-secondary btn-sm" data-members="${escapeHtml(activeCommunity.id)}">${icon("users")} ${activeCommunity.members.length} members</button>
+                <details class="community-overflow-menu">
+                  <summary class="community-overflow-trigger" aria-label="Community options" title="Community options">${icon("more")}</summary>
+                  <div class="community-overflow-actions" role="group" aria-label="Community options">
+                    ${activeCommunity.members.includes(user.uid) && activeCommunity.ownerUid !== user.uid ? `<button type="button" data-com="leave" data-id="${escapeHtml(activeCommunity.id)}">Leave community</button>` : ""}
+                    <button type="button" data-mute-community="${escapeHtml(activeCommunity.id)}">${mutedCommunityIds.includes(activeCommunity.id) ? "Unmute community" : "Mute community"}</button>
+                    ${activeCommunity.members.includes(user.uid) && (activeCommunity.ownerUid === user.uid || activeCommunityAdmins.includes(user.uid)) ? `<button type="button" data-community-settings="${escapeHtml(activeCommunity.id)}">Community settings</button>` : ""}
+                  </div>
+                </details>
+              </div>` : ""}
             </div>`}
             ${activeCommunityInfoHtml}
 
@@ -4044,6 +4055,11 @@
       const id = el.dataset.muteCommunity;
       setProfileList("mutedCommunityIds", id, !mutedCommunityIds.includes(id));
     }));
+    container.querySelectorAll(".community-overflow-menu").forEach((menu) =>
+      menu.addEventListener("click", (event) => {
+        if (event.target.closest("button")) menu.open = false;
+      })
+    );
     container.querySelectorAll("[data-follow]").forEach((el) => el.addEventListener("click", () => toggleFollow(el.dataset.follow, iFollow || state.followRequested)));
     container.querySelectorAll("[data-profile-users]").forEach((el) => el.addEventListener("click", () => openProfileUsers(el.dataset.profileUsers)));
     container.querySelectorAll("[data-follow-suggest]").forEach((el) =>
