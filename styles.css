@@ -2923,7 +2923,7 @@ button {
 }
 
 .post-author-meta {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
@@ -4559,6 +4559,51 @@ button.mem-row{cursor:pointer}
   margin: 0;
   padding: 18px var(--feed-gutter);
   border: 0;
+}
+
+.dash-center-shell-home-feed .thread-post-content {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dash-center-shell-home-feed .thread-post-content .post-head {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.dash-center-shell-home-feed .thread-post-content .post-owner-actions {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+
+.dash-center-shell-home-feed .thread-post-content .post-author-meta {
+  max-width: 100%;
+}
+
+.post-media-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  margin-block-start: 10px;
+}
+
+.dash-center-shell-home-feed .thread-post-content > .post-actions {
+  flex-wrap: nowrap;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.dash-center-shell-home-feed .thread-post-content > .post-actions::-webkit-scrollbar {
+  display: none;
+}
+
+.dash-center-shell-home-feed .post-action-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .dash-center-shell-home-feed .home-feed-posts > .thread-post:not(:last-child) {

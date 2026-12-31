@@ -3187,7 +3187,7 @@
     const renderPostMedia = (post) => {
       const media = Array.isArray(post.media) ? post.media : [];
       if (!media.length) return "";
-      return `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:7px;margin-top:10px;">${media.map((item) => {
+      return `<div class="post-media-grid">${media.map((item) => {
         const url = escapeHtml(item.url || "");
         return item.type === "video"
           ? `<video src="${url}" controls playsinline preload="metadata" style="width:100%;max-height:300px;border-radius:12px;background:#111;"></video>`
@@ -3647,7 +3647,7 @@
         if (!reply) return "";
         return `<article class="thread-post">
           <div class="thread-gutter"><div class="user-avatar">${renderAvatar(profName, profPhoto)}</div></div>
-          <div style="min-width:0;"><div class="post-head"><strong>${escapeHtml(profName)}</strong><span class="post-time"> replied to ${escapeHtml(post.authorName || "Member")}</span></div>
+          <div class="thread-post-content"><div class="post-head"><strong>${escapeHtml(profName)}</strong><span class="post-time"> replied to ${escapeHtml(post.authorName || "Member")}</span></div>
             <div class="post-body">${formatPostHtml(reply.text || "")}</div>
             <div style="font-size:12px;color:var(--ink-muted);margin-top:7px;">On: ${escapeHtml((post.content || "").slice(0, 130))}</div>
           </div>
@@ -3672,7 +3672,7 @@
             <div class="user-avatar clickable" data-open-profile="${escapeHtml(post.authorUid || "")}" style="width:var(--feed-avatar-size); height:var(--feed-avatar-size);">${renderAvatar(post.authorName, post.authorPhoto)}</div>
             ${commentsOpen ? `<div class="thread-line"></div>` : ""}
           </div>
-          <div style="min-width:0;">
+          <div class="thread-post-content">
             <div class="post-head">
               <div class="post-author-meta">
                 <span class="post-author-name clickable" data-open-profile="${escapeHtml(post.authorUid || "")}">${escapeHtml(post.authorName || "Member")}</span>
@@ -3688,23 +3688,23 @@
             ${renderPostPoll(post)}
 
             <div class="post-actions">
-              <button type="button" class="post-action-btn ${isLiked ? "liked" : ""}" data-like-post="${escapeHtml(post.id)}" title="Like post">
+              <button type="button" class="post-action-btn ${isLiked ? "liked" : ""}" data-like-post="${escapeHtml(post.id)}" title="Like post" aria-label="${isLiked ? "Unlike post" : "Like post"} (${likesArr.length})">
                 <span>${isLiked ? icon("heart", "currentColor") : icon("heart")}</span>
                 <span>${likesArr.length}</span>
               </button>
-              <button type="button" class="post-action-btn" data-toggle-comments="${escapeHtml(post.id)}" title="Comment on post">
+              <button type="button" class="post-action-btn" data-toggle-comments="${escapeHtml(post.id)}" title="Comment on post" aria-label="Open comments (${commentsArr.length})">
                 <span>${icon("chat")}</span>
                 <span>${commentsArr.length}</span>
               </button>
-              <button type="button" class="post-action-btn ${isSaved ? "saved" : ""}" data-save-post="${escapeHtml(post.id)}" title="Save post to Saved screen">
-                <span>${isSaved ? icon("bookmark", "currentColor") + " Saved" : icon("bookmark") + " Save"}</span>
+              <button type="button" class="post-action-btn ${isSaved ? "saved" : ""}" data-save-post="${escapeHtml(post.id)}" title="Save post to Saved screen" aria-label="${isSaved ? "Remove saved post" : "Save post"} (${savesArr.length})">
+                <span>${isSaved ? icon("bookmark", "currentColor") : icon("bookmark")}</span>
                 <span class="mono">${savesArr.length}</span>
               </button>
-              <button type="button" class="post-action-btn ${(post.reposts || []).includes(user.uid) ? "saved" : ""}" data-repost-post="${escapeHtml(post.id)}" title="Repost">
-                <span>${icon("repeat")}</span><span>${(post.reposts || []).length || "Repost"}</span>
+              <button type="button" class="post-action-btn ${(post.reposts || []).includes(user.uid) ? "saved" : ""}" data-repost-post="${escapeHtml(post.id)}" title="Repost" aria-label="${(post.reposts || []).includes(user.uid) ? "Undo repost" : "Repost"} (${(post.reposts || []).length})">
+                <span>${icon("repeat")}</span><span>${(post.reposts || []).length}</span>
               </button>
-              <button type="button" class="post-action-btn" data-share-post="${escapeHtml(post.id)}" title="Share post">
-                <span>${icon("share")}</span><span>Share</span>
+              <button type="button" class="post-action-btn" data-share-post="${escapeHtml(post.id)}" title="Share post" aria-label="Share post">
+                <span>${icon("share")}</span>
               </button>
             </div>
 
