@@ -3706,10 +3706,23 @@ body.dashboard-feed-chrome-hidden .site-header {
 .community-overflow-actions{position:absolute;z-index:45;inset-inline-end:0;inset-block-start:calc(100% + 6px);display:grid;min-width:180px;padding:4px;border:1px solid var(--border-light);border-radius:9px;background:var(--bg-surface);box-shadow:var(--shadow-md)}
 .community-overflow-actions button{width:100%;padding:9px 10px;border:0;border-radius:6px;background:transparent;color:var(--ink-primary);text-align:start;cursor:pointer}
 .community-overflow-actions button:hover{background:var(--bg-page)}
-.community-detail-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;padding:12px 20px;border-bottom:1px solid var(--border-light);background:var(--bg-surface)}
-.community-detail-summary>div{display:grid;gap:2px;min-width:0}
-.community-detail-summary strong{color:var(--ink-muted);font-size:10px;letter-spacing:.04em;text-transform:uppercase}
-.community-detail-summary span{overflow-wrap:anywhere;font-size:12px}
+.ovl-card.community-members-dialog{display:grid;gap:16px;width:min(560px,100%);max-height:min(88vh,820px)}
+.community-members-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.community-members-heading>div{display:grid;gap:4px;min-width:0}
+.community-members-heading>div>strong{font-family:var(--font-display);font-size:18px}
+.community-members-heading small{color:var(--ink-muted);font-size:12px}
+.community-members-about{display:grid;gap:10px;padding-block-end:16px;border-block-end:1px solid var(--border-light)}
+.community-members-about h3{margin:0;font-family:var(--font-display);font-size:14px}
+.community-about-description{margin:0;color:var(--ink-secondary);font-family:Georgia,"Times New Roman",serif;font-size:15px;line-height:1.55}
+.community-about-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.community-about-grid>div{display:grid;gap:3px;min-width:0}
+.community-about-grid strong{color:var(--ink-muted);font-size:10px;letter-spacing:.04em;text-transform:uppercase}
+.community-about-grid span{overflow-wrap:anywhere;font-size:12px}
+.community-members-actions{display:flex;flex-wrap:wrap;gap:6px}
+.community-members-list-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.community-members-list-heading>span{color:var(--ink-muted);font-size:12px}
+.community-members-list{min-height:0;overflow-y:auto}
+.community-members-list .mem-row{width:100%;text-align:start}
 .community-settings-card{display:grid;gap:16px;width:min(620px,100%);max-height:min(86vh,760px);overflow:auto}
 .community-settings-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
 .community-settings-heading h3,.community-settings-heading p{margin:0}
@@ -3719,8 +3732,6 @@ body.dashboard-feed-chrome-hidden .site-header {
 .community-privacy-setting input{margin-top:3px}
 .community-privacy-setting span{display:grid;gap:3px}
 .community-privacy-setting small,.com-visibility{color:var(--ink-muted);font-size:12px}
-.community-join-action{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.community-detail-summary>.community-join-action{display:flex;align-items:center;justify-content:flex-start}
 .about-profile-list{display:grid;gap:12px;margin-top:12px}
 .about-profile-list>div{display:grid;gap:3px}
 .about-profile-list strong{font-size:11px;color:var(--ink-muted);text-transform:uppercase;letter-spacing:.04em}
@@ -3751,7 +3762,8 @@ button.mem-row{cursor:pointer}
   .com-card{align-items:flex-start}
   .com-card-main{align-items:flex-start;padding:12px}
   .com-actions{padding:8px 8px 8px 0}
-  .community-detail-summary{padding:12px;gap:9px}
+  .community-about-grid{grid-template-columns:1fr}
+  .community-members-actions>.btn{flex:1 1 auto}
   .community-settings-member{align-items:flex-start;flex-direction:column}
   .community-settings-member-actions{justify-content:flex-start;padding-left:44px}
   .header-inner {
@@ -4528,11 +4540,27 @@ button.mem-row{cursor:pointer}
   padding: 12px var(--feed-gutter);
 }
 
-.dash-center-shell-home-feed > .community-detail-summary {
-  padding-inline: var(--feed-gutter);
-  border: 0;
-  border-block-end: 1px solid var(--border-light);
-  background: transparent;
+.dash-center-shell-home-feed > .community-feed-header {
+  align-items: flex-start;
+}
+
+.dash-center-shell-home-feed > .community-feed-header .community-feed-heading {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dash-center-shell-home-feed > .community-feed-header .community-feed-heading h2 {
+  font-family: var(--font-display);
+}
+
+.dash-center-shell-home-feed > .community-feed-header .community-tagline {
+  display: block;
+  margin: 0;
+  color: var(--ink-secondary);
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: 15px;
+  line-height: 1.55;
 }
 
 .dash-center-shell-home-feed > .dash-search-bar {
