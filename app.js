@@ -1235,6 +1235,7 @@
           state.currentUser = user || null;
           if (previousUid && user && previousUid !== user.uid) {
             recentlyPublishedPostKeys.clear();
+            state.authorFollowRequests = {};
             state.webPushEnabled = false;
             state.webPushStatusLoaded = false;
           }
@@ -1285,6 +1286,7 @@
             state.followRequestsLoaded = false;
             state.followRequestsLoadError = null;
             state.pendingFollowRequestActions = {};
+            state.authorFollowRequests = {};
             state.conversations = [];
             state.conversationMessages = [];
             state.activeConversationId = null;
@@ -4044,16 +4046,9 @@
     }));
     container.querySelectorAll("[data-follow]").forEach((el) => el.addEventListener("click", () => toggleFollow(el.dataset.follow, iFollow || state.followRequested)));
     container.querySelectorAll("[data-profile-users]").forEach((el) => el.addEventListener("click", () => openProfileUsers(el.dataset.profileUsers)));
-    container.querySelectorAll("[data-follow-suggest]").forEach((el) => el.addEventListener("click", async () => {
-      try {
-        const result = await window.CHATLEDGER_FIRESTORE.setFollow(user.uid, el.dataset.followSuggest, true);
-        if (result && result.notificationError) {
-          showToast("Follow saved, but its notification failed: " + result.notificationError);
-        }
-      } catch (err) {
-        showToast("Could not follow this person: " + ((err && err.code) || "error"));
-      }
-    }));
+    container.querySelectorAll("[data-follow-suggest]").forEach((el) =>
+      el.addEventListener("click", () => toggleFollow(el.dataset.followSuggest, false))
+    );
     container.querySelectorAll("[data-activity-tab]").forEach((el) => el.addEventListener("click", () => {
       if (state.activityTab === el.dataset.activityTab) return;
       state.activityTab = el.dataset.activityTab;

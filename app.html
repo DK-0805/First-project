@@ -997,7 +997,9 @@
         const theirs = doc(activeDb, "users", other);
         const request = doc(activeDb, "users", other, "followRequests", me);
         const otherSnapshot = await getDoc(theirs);
+        const wasFollowing = (otherSnapshot.data()?.followers || []).includes(me);
         if (on) {
+          if (wasFollowing) return { following: true };
           if (otherSnapshot.data()?.isPrivate === true) {
             const existing = await getDoc(request);
             if (!existing.exists()) {
@@ -1039,7 +1041,7 @@
             )
           };
         }
-        if ((otherSnapshot.data()?.followers || []).includes(me)) {
+        if (wasFollowing) {
           return {
             notificationError: await createFollowNotification(
               other,
