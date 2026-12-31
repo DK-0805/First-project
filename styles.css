@@ -4235,9 +4235,8 @@ button.mem-row{cursor:pointer}
 
 .feed-mode-switch .seg-btn.active::after {
   position: absolute;
-  right: 0;
-  bottom: -1px;
-  left: 0;
+  inset-inline: 0;
+  inset-block-end: -1px;
   height: 2px;
   border-radius: 2px;
   background: var(--ink-primary);
@@ -4470,15 +4469,60 @@ button.mem-row{cursor:pointer}
 }
 
 .dash-center-shell-home-feed > .feed-mode-switch {
-  gap: var(--feed-column-gap);
+  position: sticky;
+  z-index: 25;
+  top: var(--header-h);
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0;
   margin: 0;
-  padding: 0 var(--feed-gutter);
+  padding: 0;
+  border-block-end: 1px solid var(--border-light);
+  background: var(--bg-page);
+}
+
+.dash-center-shell-home-feed .feed-mode-switch .seg-btn {
+  width: 100%;
+  min-width: 0;
+  padding-block: 12px;
+  padding-inline: var(--feed-gutter);
+  background: transparent;
+  text-align: center;
+}
+
+.dash-center-shell-home-feed .feed-mode-switch .seg-btn.active {
+  background: transparent;
+}
+
+.dash-center-shell-home-feed .feed-mode-switch .seg-btn.active::after {
+  inset-inline: 0;
+  inset-block-end: -1px;
+  height: 2px;
+  border-radius: 0;
 }
 
 .dash-center-shell-home-feed > .story-strip {
-  gap: 12px;
-  padding: 14px var(--feed-gutter);
+  display: flex;
+  gap: var(--feed-column-gap);
+  padding-block: 14px;
+  padding-inline: var(--feed-gutter);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.dash-center-shell-home-feed > .story-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.dash-center-shell-home-feed .story-group {
+  flex: 0 0 auto;
+}
+
+.dash-center-shell-home-feed .story-list {
   overflow: visible;
+  padding-block-end: 0;
 }
 
 .dash-center-shell-home-feed > .feed-suggestions {
