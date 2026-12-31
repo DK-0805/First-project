@@ -3357,7 +3357,7 @@
         <label><span><strong>Dark mode</strong><small>Use a darker appearance</small></span><input type="checkbox" data-theme-toggle ${document.documentElement.getAttribute("data-theme") === "dark" ? "checked" : ""}></label>
         <h3>Notifications</h3>
         <label class="push-master-setting"><span><strong>Push notifications</strong><small>Messages and activity alerts on this browser</small></span><input id="webPushToggle" type="checkbox" ${state.webPushEnabled ? "checked" : ""} ${state.webPushStatusLoaded ? "" : "disabled"}></label>
-        ${[["message", "Messages"], ["follow", "New followers"], ["followRequest", "Follow requests"], ["like", "Likes"], ["reply", "Replies"], ["mention", "Mentions"], ["repost", "Reposts"]].map(([key, title]) => `<label><span><strong>${title}</strong></span><input type="checkbox" data-notification-pref="${key}" ${(pu.notificationPreferences || {})[key] === false ? "" : "checked"}></label>`).join("")}
+        ${[["message", "Messages"], ["post", "New posts"], ["follow", "New followers"], ["followRequest", "Follow requests"], ["like", "Likes"], ["reply", "Replies"], ["mention", "Mentions"], ["repost", "Reposts"]].map(([key, title]) => `<label><span><strong>${title}</strong></span><input type="checkbox" data-notification-pref="${key}" ${(pu.notificationPreferences || {})[key] === false ? "" : "checked"}></label>`).join("")}
         <h3>About</h3>
         <div class="settings-about">
           <strong>ChatLedger · one community on Android and web</strong>
