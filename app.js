@@ -3592,8 +3592,6 @@
               <span id="composerCharCount" class="mono" style="font-size:11.5px; color:var(--ink-muted);">${state.composerText.length} / 600</span>
               <button type="button" class="btn btn-primary btn-sm" id="publishPostBtn">Post Thread</button>
             </div>
-            <div class="composer-storage-note">${icon("lock")}<span>Photo and video posts are paused because Firebase Storage requires project setup. Text posts and polls still work.</span></div>
-
             <div class="emoji-popover ${state.emojiOpen ? "open" : ""}" id="emojiPopover">
               <div class="emoji-cat-tabs">
                 ${Object.keys(EMOJI_CATEGORIES).map((cat) => `

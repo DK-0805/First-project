@@ -2602,25 +2602,6 @@ button {
   white-space: nowrap;
 }
 
-.composer-storage-note {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin: 0;
-  padding: 9px 11px;
-  border: 1px solid var(--border-light);
-  border-radius: 10px;
-  background: var(--bg-subtle);
-  color: var(--ink-muted);
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-.composer-storage-note svg {
-  margin-top: 1px;
-}
-
 .emoji-popover {
   position: absolute;
   top: 38px;
@@ -3328,9 +3309,18 @@ button {
 
 .message-filters {
   display: flex;
+  flex: 0 0 auto;
   gap: 5px;
   overflow-x: auto;
-  padding: 0 10px 10px;
+  padding-block-end: 10px;
+  padding-inline: 10px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.message-filters::-webkit-scrollbar,
+.message-inbox-list::-webkit-scrollbar {
+  display: none;
 }
 
 .message-filters button {
@@ -3353,6 +3343,8 @@ button {
 
 .message-inbox-list {
   overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 
 .message-inbox-row {
