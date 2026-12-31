@@ -65,6 +65,7 @@
     showNewMessage: false,
     newMessageQuery: "",
     feedMode: "forYou",
+    composerOpen: false,
     composerText: "",
     composerPreview: false,
     composerCodeMode: false,
@@ -76,6 +77,7 @@
     activityTab: "requests",
     notifications: [],
     followRequests: [],
+    authorFollowRequests: {},
     followRequestsLoaded: false,
     followRequestsLoadError: null,
     pendingFollowRequestActions: {},
@@ -93,6 +95,25 @@
   };
   let activeMentionProfiles = [];
   let activeMentionIndex = -1;
+  let previousDashboardScrollY = window.scrollY;
+
+  function setFeedChromeHidden(hidden) {
+    document.body.classList.toggle("dashboard-feed-chrome-hidden", hidden);
+  }
+
+  window.addEventListener("scroll", () => {
+    const currentScrollY = window.scrollY;
+    const isHomeFeed =
+      state.activeView === "dashboard" && state.dashTab === "feed";
+    if (!isHomeFeed || currentScrollY <= 16) {
+      setFeedChromeHidden(false);
+    } else if (currentScrollY > previousDashboardScrollY + 4) {
+      setFeedChromeHidden(true);
+    } else if (currentScrollY < previousDashboardScrollY - 4) {
+      setFeedChromeHidden(false);
+    }
+    previousDashboardScrollY = currentScrollY;
+  }, { passive: true });
 
   function showToast(msg, actionLabel, action) {
     const el = document.getElementById("toast");
@@ -1966,10 +1987,28 @@
     }
     try {
       const result = await window.CHATLEDGER_FIRESTORE.setFollow(me, uid, !isFollowing);
-      if (state.profileUid === uid) state.followRequested = !isFollowing && Boolean(state.users[uid] && state.users[uid].isPrivate);
+      const ownProfile = state.users[me] || {};
+      const currentFollowing = Array.isArray(ownProfile.following) ? ownProfile.following : [];
+      if (isFollowing) {
+        state.authorFollowRequests[uid] = false;
+        state.users[me] = {
+          ...ownProfile,
+          following: currentFollowing.filter((followedUid) => followedUid !== uid)
+        };
+      } else if (result?.requested) {
+        state.authorFollowRequests[uid] = true;
+      } else {
+        state.authorFollowRequests[uid] = false;
+        state.users[me] = {
+          ...ownProfile,
+          following: [...new Set([...currentFollowing, uid])]
+        };
+      }
+      if (state.profileUid === uid) state.followRequested = Boolean(result?.requested);
       if (result && result.notificationError) {
         showToast("Follow updated, but its notification failed: " + result.notificationError);
       }
+      if (state.activeView === "dashboard") renderDashboard();
     }
     catch (err) { showToast("Could not update follow: " + (err.code || "error")); }
   }
@@ -2309,7 +2348,9 @@
       const lines = (prefix) => "\n" + inner.replace(/^\n+|\n+$/g, "").split("\n").map((l) => prefix + l).join("\n") + "\n";
       if (tag === "LI") return lines("- ");
       if (tag === "BLOCKQUOTE") return lines("> ");
-      if (tag === "DIV" || tag === "P" || tag === "UL") return "\n" + inner.replace(/\n$/, "") + "\n";
+      if (tag === "DIV" || tag === "P" || tag === "UL") {
+        return inner.replace(/^\n+|\n+$/g, "") + "\n";
+      }
       return inner;
     };
     return Array.from(root.childNodes).map(walk).join("").replace(/\n{2,}(?=- |> )/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
@@ -2480,6 +2521,8 @@
       if (state.activityTab === "requests") markFollowRequestsRead();
     }
     state.activeView = "dashboard";
+    setFeedChromeHidden(false);
+    previousDashboardScrollY = window.scrollY;
     syncPostSubscriptions();
     const mainEl = document.getElementById("top");
     const footerEl = document.querySelector(".site-footer");
@@ -2762,6 +2805,7 @@
     state.composerPreview = false;
     state.composerCodeMode = false;
     state.emojiOpen = false;
+    state.composerOpen = false;
     state.posts = [newPost, ...state.posts.filter((post) => post.id !== newPost.id)];
     recentlyPublishedPostKeys.add(`${newPost.communityId || "posts"}/${newPost.id}`);
     state.animatedPostId = newPost.id;
@@ -2982,6 +3026,8 @@
     home: '<path d="M3 11l9-8 9 8M5 10v10h14V10"/>',
     back: '<path d="M15 18l-6-6 6-6M9 12h12"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
+    check: '<path d="m5 12 4 4L19 6"/>',
+    checks: '<path d="m2 12 4 4L16 6"/><path d="m9 12 4 4 9-10"/>',
     refresh: '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0111.5-2L20 12M4 12l2.9 5a7 7 0 0011.5-2"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.9l.1.1-1.6 1.6-.1-.1a1.7 1.7 0 00-1.9-.3 1.7 1.7 0 00-1 1.5v.3h-2.3v-.3a1.7 1.7 0 00-1-1.5 1.7 1.7 0 00-1.9.3l-.1.1-1.6-1.6.1-.1a1.7 1.7 0 00.3-1.9 1.7 1.7 0 00-1.5-1H5v-2.3h.3a1.7 1.7 0 001.5-1 1.7 1.7 0 00-.3-1.9l-.1-.1L8 7.1l.1.1a1.7 1.7 0 001.9.3 1.7 1.7 0 001-1.5v-.3h2.3V6a1.7 1.7 0 001 1.5 1.7 1.7 0 001.9-.3l.1-.1 1.6 1.6-.1.1a1.7 1.7 0 00-.3 1.9 1.7 1.7 0 001.5 1h.3V14h-.3a1.7 1.7 0 00-1.5 1z"/>',
     bookmark: '<path d="M6 3h12v18l-6-4-6 4z"/>',
@@ -3007,6 +3053,10 @@
   function renderDashboard() {
     const container = document.getElementById("dashboardView");
     if (!container) return;
+    if (state.dashTab !== "feed") {
+      state.composerOpen = false;
+      setFeedChromeHidden(false);
+    }
     container.classList.toggle("messages-dashboard-active", state.dashTab === "messages");
     const wasTyping = document.activeElement && document.activeElement.id === "postComposerInput";
     const wasMessageTyping = document.activeElement && document.activeElement.id === "messageComposerInput";
@@ -3469,7 +3519,10 @@
                const isRead = mine && readAt >= Number(message.createdAtMs || 0);
                return `<div class="message-bubble-row ${mine ? "mine" : ""}">
                  <div class="message-bubble">${formatPostHtml(message.text || "")}
-                   <small>${formatRelativeTime(message.createdAtMs)}${mine ? ` · ${isRead ? "Read" : "Sent"}` : ""}</small>
+                   <small class="message-bubble-meta">
+                     <span>${formatRelativeTime(message.createdAtMs)}</span>
+                     ${mine ? `<span class="message-receipt" aria-label="${isRead ? "Read" : "Sent"}">${icon(isRead ? "checks" : "check")}</span>` : ""}
+                   </small>
                  </div>
                </div>`;
              }).join("") : `<div class="message-thread-empty">Say hello to start the conversation.</div>`}
@@ -3534,8 +3587,15 @@
         </div>` : ""}
       </section>` : "";
 
-    const composerHtml = (state.dashTab === "feed" &&
+    const composerHtml = (state.composerOpen && state.dashTab === "feed" &&
       (!activeCommunity || activeCommunity.members.includes(user.uid))) ? `
+      <div class="ovl feed-composer-overlay" data-composer-overlay>
+        <section class="ovl-card feed-composer-dialog" role="dialog" aria-modal="true" aria-label="Create a post">
+          <div class="feed-composer-heading">
+            <h3>Create a post</h3>
+            <button type="button" class="btn btn-ghost btn-sm" data-close-composer aria-label="Close post composer">Close</button>
+          </div>
+          <div class="feed-composer-content">
       <div class="dash-composer">
         <div class="thread-gutter">
           <div class="user-avatar" style="width:var(--feed-avatar-size); height:var(--feed-avatar-size);">${renderAvatar(user.displayName || "Member", user.photoURL)}</div>
@@ -3609,6 +3669,9 @@
           </div>
         </div>
       </div>
+          </div>
+        </section>
+      </div>
     ` : "";
 
     const peopleResultsHtml = matchingPeople.length
@@ -3661,13 +3724,25 @@
       const isLiked = likesArr.includes(user.uid);
       const isSaved = savesArr.includes(user.uid);
       const isMine = post.authorUid === user.uid;
+      const isFollowingAuthor = Array.isArray(ownControls.following) &&
+        ownControls.following.includes(post.authorUid);
+      const hasFollowRequest = Boolean(state.authorFollowRequests[post.authorUid]);
       const commentsOpen = Boolean(state.openComments[post.id]);
       const editing = state.editing && state.editing.id === post.id;
 
       return `
         <article class="thread-post ${state.animatedPostId === post.id ? "thread-post-enter" : ""}" data-post-id="${escapeHtml(post.id)}" data-community-id="${escapeHtml(post.communityId || "")}">
           <div class="thread-gutter">
-            <div class="user-avatar clickable" data-open-profile="${escapeHtml(post.authorUid || "")}" style="width:var(--feed-avatar-size); height:var(--feed-avatar-size);">${renderAvatar(post.authorName, post.authorPhoto)}</div>
+            <div class="post-avatar-control">
+              <button type="button" class="user-avatar clickable" data-open-profile="${escapeHtml(post.authorUid || "")}" style="width:var(--feed-avatar-size); height:var(--feed-avatar-size);" aria-label="Visit ${escapeHtml(post.authorName || "profile")}">${renderAvatar(post.authorName, post.authorPhoto)}</button>
+              ${!isMine && post.authorUid ? `<details class="post-avatar-menu">
+                <summary class="post-avatar-follow-badge" aria-label="Follow or visit profile" title="Follow or visit profile">${isFollowingAuthor ? icon("check") : icon("plus")}</summary>
+                <div class="post-avatar-popover" role="group" aria-label="Post author actions">
+                  <button type="button" data-post-follow="${escapeHtml(post.authorUid)}" data-following="${isFollowingAuthor}" data-follow-requested="${hasFollowRequest}">${hasFollowRequest ? "Cancel request" : isFollowingAuthor ? "Unfollow" : "Follow"}</button>
+                  <button type="button" data-open-profile="${escapeHtml(post.authorUid)}">Visit profile</button>
+                </div>
+              </details>` : ""}
+            </div>
             ${commentsOpen ? `<div class="thread-line"></div>` : ""}
           </div>
           <div class="thread-post-content">
@@ -3768,13 +3843,13 @@
 
           <!-- Center Threads Feed Column -->
           <div class="dash-center-shell ${state.dashTab === "feed" ? "dash-center-shell-home-feed" : ""}">
-            <div class="dash-feed-header">
+            ${state.dashTab === "feed" && !activeCommunity ? "" : `<div class="dash-feed-header">
               <div>
-                <h2 style="font-size:20px;">${meta.title}</h2>
-                <p style="font-size:13px; color:var(--ink-secondary);">${meta.desc}</p>
+                <h2 style="font-size:20px;">${escapeHtml(activeCommunity?.name || meta.title)}</h2>
+                <p style="font-size:13px; color:var(--ink-secondary);">${escapeHtml(activeCommunity?.description || meta.desc)}</p>
               </div>
               ${activeCommunity ? `<div class="community-header-actions"><button type="button" class="btn btn-secondary btn-sm" data-members="${escapeHtml(activeCommunity.id)}">${icon("users")} ${activeCommunity.members.length} members</button>${activeCommunity.members.includes(user.uid) && (activeCommunity.ownerUid === user.uid || activeCommunityAdmins.includes(user.uid)) ? `<button type="button" class="btn btn-secondary btn-sm" data-community-settings="${escapeHtml(activeCommunity.id)}" aria-label="Community settings" title="Community settings">${icon("settings")}</button>` : ""}</div>` : ""}
-            </div>
+            </div>`}
             ${activeCommunityInfoHtml}
 
             ${state.dashTab !== "profile" && state.dashTab !== "communities" && state.dashTab !== "activity" && state.dashTab !== "settings" && state.dashTab !== "messages" ? `
@@ -3788,14 +3863,13 @@
               </div>
             ` : ""}
 
+            ${storiesHtml}
             ${state.dashTab === "feed" && !state.community ? `
               <div class="feed-mode-switch" aria-label="Feed filter">
                 <button type="button" class="seg-btn ${state.feedMode === "forYou" ? "active" : ""}" data-feed-mode="forYou">For you</button>
                 <button type="button" class="seg-btn ${state.feedMode === "following" ? "active" : ""}" data-feed-mode="following">Following</button>
               </div>
             ` : ""}
-
-            ${storiesHtml}
             ${suggestedPeopleHtml}
             ${composerHtml}
             <div class="${state.dashTab === "messages" ? "dashboard-message-content" : state.dashTab === "feed" ? "home-feed-posts" : ""}">${state.dashTab === "profile" ? `<div class="prof-head">
@@ -3833,6 +3907,7 @@
             </aside>` : ""}
         </div>
       </div>
+      ${state.dashTab === "feed" ? `<button type="button" class="feed-compose-fab" data-compose-nav aria-label="Create a post" title="Create a post">${icon("plus")}</button>` : ""}
       ${profileEditorHtml}
     `;
 
@@ -3864,6 +3939,11 @@
     container.querySelectorAll("[data-fmt]").forEach((btn) => btn.addEventListener("mousedown", (e) => e.preventDefault()));
 
     container.querySelectorAll("[data-open-profile]").forEach((el) => el.addEventListener("click", () => openProfile(el.dataset.openProfile)));
+    container.querySelectorAll("[data-post-follow]").forEach((el) => el.addEventListener("click", () => {
+      const isFollowing = el.dataset.following === "true";
+      const isRequested = el.dataset.followRequested === "true";
+      toggleFollow(el.dataset.postFollow, isFollowing || isRequested);
+    }));
     container.querySelectorAll("[data-about-profile]").forEach((el) => el.addEventListener("click", () => openAboutProfile(el.dataset.aboutProfile)));
     container.querySelectorAll("[data-profile-controls]").forEach((el) => el.addEventListener("click", () => openProfileControls(el.dataset.profileControls)));
     container.querySelectorAll("[data-manage-profile-list]").forEach((el) => el.addEventListener("click", () => {
@@ -4199,9 +4279,14 @@
     container.querySelectorAll("[data-dash-tab]").forEach((btn) => {
       btn.addEventListener("click", () => {
         if (state.community) openCommunity(null);
+        state.composerOpen = false;
         state.profileUid = null;
         state.editing = null;
         state.dashTab = btn.dataset.dashTab;
+        if (state.dashTab === "feed") {
+          setFeedChromeHidden(false);
+          previousDashboardScrollY = window.scrollY;
+        }
         if (state.dashTab === "activity") {
           markActivityNotificationsRead(state.activityTab);
           if (state.activityTab === "requests") markFollowRequestsRead();
@@ -4221,10 +4306,21 @@
     container.querySelectorAll("[data-compose-nav]").forEach((btn) => btn.addEventListener("click", () => {
       state.dashTab = "feed";
       if (state.community) openCommunity(null);
+      state.composerOpen = true;
+      setFeedChromeHidden(false);
       syncPostSubscriptions();
       renderDashboard();
       window.setTimeout(() => document.getElementById("postComposerInput")?.focus(), 0);
     }));
+    const composerOverlay = container.querySelector("[data-composer-overlay]");
+    if (composerOverlay) {
+      composerOverlay.addEventListener("click", (event) => {
+        if (event.target === composerOverlay || event.target.closest("[data-close-composer]")) {
+          state.composerOpen = false;
+          renderDashboard();
+        }
+      });
+    }
 
     const sideOutBtn = document.getElementById("dashSidebarSignOutBtn");
     if (sideOutBtn) sideOutBtn.addEventListener("click", handleSignOut);
@@ -5021,6 +5117,10 @@
       openModal("cmdModal");
       setTimeout(() => document.getElementById("cmdSearchInput").focus(), 40);
     } else if (e.key === "Escape") {
+      if (state.composerOpen) {
+        state.composerOpen = false;
+        renderDashboard();
+      }
       closeAllModals();
     }
   });

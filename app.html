@@ -1009,6 +1009,7 @@
                 read: false
               });
               return {
+                requested: true,
                 notificationError: await createFollowNotification(
                   other,
                   "followRequest",
@@ -1016,7 +1017,7 @@
                 )
               };
             }
-            return {};
+            return { requested: true };
           }
         } else {
           const pending = await getDoc(request);
