@@ -49,11 +49,6 @@
     showConfigBox: false,
     activeView: "landing",
     dashTab: "feed",
-    communityView: "hub",
-    communityHubTab: "communities",
-    communitySearchOpen: false,
-    communityChannelQuery: "",
-    communityInfoFocus: "about",
     dashSearch: "",
     searchMode: "posts",
     feedHasMore: false,
@@ -1212,8 +1207,7 @@
 
   function normalizeDemoData(data) {
     if (!data || !Array.isArray(data.users) || !Array.isArray(data.posts) ||
-        !Array.isArray(data.communities) || !Array.isArray(data.communityChannels) ||
-        !Array.isArray(data.conversations)) {
+        !Array.isArray(data.communities) || !Array.isArray(data.conversations)) {
       throw new Error("demo-data-invalid");
     }
     return {
@@ -1236,10 +1230,6 @@
       communities: data.communities.map((community) => ({
         ...community,
         createdAtMs: Date.now() - 30 * 24 * 60 * 60 * 1000,
-        demoPreview: true
-      })),
-      communityChannels: data.communityChannels.map((channel) => ({
-        ...channel,
         demoPreview: true
       })),
       conversations: data.conversations.map((conversation) => ({
@@ -2570,11 +2560,6 @@
   function openCommunity(c) {
     stopPostSubscriptions();
     state.community = c;
-    state.communityView = "hub";
-    state.communityHubTab = "communities";
-    state.communitySearchOpen = false;
-    state.communityChannelQuery = "";
-    state.communityInfoFocus = "about";
     state.posts = [];
     state.dashSearch = "";
     window.CHATLEDGER_FIRESTORE?.setScope?.(c ? c.id : null);
@@ -2700,187 +2685,6 @@
         <div class="com-list">${others.map((c) => card(c, false)).join("") || '<div class="com-empty">Nothing new to join.</div>'}</div>
       </section>
     </div>`;
-  }
-
-  function communityPageHeader(community) {
-    if (state.communityView === "info") {
-      return `<div class="community-screen-header community-info-screen-header">
-        <button type="button" class="community-back-button" data-community-hub-back aria-label="Back to community" title="Back to community">${icon("back")}</button>
-        <div class="community-page-heading">
-          <h2>${escapeHtml(community.name)} members</h2>
-          <p>Community info and members</p>
-        </div>
-      </div>`;
-    }
-    return `<div class="community-screen-header">
-      <button type="button" class="community-back-button" data-community-back aria-label="Back to communities" title="Back to communities">${icon("back")}</button>
-      <div class="community-page-heading">
-        <h2>${escapeHtml(community.name)} <span class="community-verified" aria-label="Verified community">✓</span></h2>
-        <p>${community.members.length} members · Community</p>
-      </div>
-      <div class="community-screen-actions">
-        <button type="button" data-community-search-toggle aria-label="Search communities" title="Search">${icon("search")}</button>
-        <button type="button" data-community-share aria-label="Share community" title="Share">${icon("share")}</button>
-        ${community.demoPreview
-          ? `<span class="com-meta">Demo preview · read-only</span>`
-          : `<details class="community-overflow-menu">
-              <summary class="community-overflow-trigger" aria-label="Community options" title="Community options">${icon("more")}</summary>
-              <div class="community-overflow-actions" role="group" aria-label="Community options">
-                ${community.members.includes(state.currentUser.uid) && community.ownerUid !== state.currentUser.uid
-                  ? `<button type="button" data-com="leave" data-id="${escapeHtml(community.id)}">Leave community</button>`
-                  : ""}
-                <button type="button" data-mute-community="${escapeHtml(community.id)}">${(state.users[state.currentUser.uid]?.mutedCommunityIds || []).includes(community.id) ? "Unmute community" : "Mute community"}</button>
-                ${community.members.includes(state.currentUser.uid) && (community.ownerUid === state.currentUser.uid || (community.adminUids || []).includes(state.currentUser.uid))
-                  ? `<button type="button" data-community-settings="${escapeHtml(community.id)}">Community settings</button>`
-                  : ""}
-              </div>
-            </details>`}
-      </div>
-    </div>`;
-  }
-
-  function communityChannelCard(channel) {
-    const announcement = channel.kind === "announcement";
-    const trailing = announcement
-      ? `<span class="community-channel-unread" aria-label="${Number(channel.unreadCount) || 0} unread">${Number(channel.unreadCount) || 0}</span>`
-      : channel.joined
-        ? `<span class="community-channel-joined">Joined</span>`
-        : `<button type="button" class="community-channel-join" disabled aria-label="${escapeHtml(channel.actionLabel)} for demo preview">${escapeHtml(channel.actionLabel || "Join")}</button>`;
-    return `<article class="community-channel-card">
-      <span class="community-channel-icon">${icon(announcement ? "megaphone" : "users")}</span>
-      <div class="community-channel-copy">
-        <strong>${escapeHtml(channel.name)}</strong>
-        <span>${escapeHtml(channel.description || "")}${announcement && channel.activityLabel ? ` · ${escapeHtml(channel.activityLabel)}` : ""}</span>
-        ${!announcement ? `<small>${Number(channel.memberCount) || 0} members · ${escapeHtml(channel.createdLabel || "Date unavailable")}</small>` : ""}
-        ${!channel.joined && !announcement ? `<small class="community-channel-preview-tag">Demo preview · read-only</small>` : ""}
-      </div>
-      ${trailing}
-    </article>`;
-  }
-
-  function communityHubHtml(community, feedHtml) {
-    const uid = state.currentUser.uid;
-    const allChannels = state.demoData?.communityChannels || [];
-    const query = state.communityChannelQuery.trim().toLowerCase();
-    const matches = allChannels.filter((channel) =>
-      !query || `${channel.name || ""} ${channel.description || ""}`.toLowerCase().includes(query)
-    );
-    const announcements = matches.filter((channel) => channel.kind === "announcement");
-    const joined = matches.filter((channel) => channel.kind === "community" && channel.joined);
-    const discover = matches.filter((channel) => channel.kind === "community" && !channel.joined);
-    const owner = state.people.find((person) => person.uid === community.ownerUid) ||
-      state.users[community.ownerUid] || {};
-    const creatorName = owner.displayName ||
-      (community.ownerUid === uid ? state.currentUser.displayName : "Community creator") ||
-      "Community creator";
-    const creatorPhoto = owner.photoURL ||
-      (community.ownerUid === uid ? state.currentUser.photoURL : "") || "";
-    const isMember = community.members.includes(uid);
-    const muted = (state.users[uid]?.mutedCommunityIds || []).includes(community.id);
-    const communityTab = state.communityHubTab !== "feed";
-    return `<section class="community-hub">
-      ${state.communitySearchOpen ? `<label class="community-channel-search">
-        <span>${icon("search")}</span>
-        <input type="search" data-community-channel-search value="${escapeHtml(state.communityChannelQuery)}" placeholder="Search communities" aria-label="Search communities">
-      </label>` : ""}
-      <section class="community-hero-card">
-        <div class="community-hero-main">
-          <span class="community-hero-logo">${icon("users")}</span>
-          <div><strong>${escapeHtml(community.name)}</strong><p>${escapeHtml(community.description || "A place for members to connect.")}</p></div>
-        </div>
-        <div class="community-meta-pills">
-          <span class="community-meta-pill"><span class="community-meta-avatar">${renderAvatar(creatorName, creatorPhoto)}</span>Created by ${escapeHtml(creatorName)}</span>
-          <span class="community-meta-pill">${icon("globe")}${community.isPrivate ? "Private community" : "Public community"}</span>
-          <span class="community-meta-pill">${icon("users")}${community.members.length} members</span>
-        </div>
-        <div class="community-hub-actions">
-          ${!isMember && !community.demoPreview
-            ? `<button type="button" class="community-action-primary" data-com="join" data-id="${escapeHtml(community.id)}">${icon("plus")} Join community</button>`
-            : ""}
-          <button type="button" class="community-action-primary" data-community-info="members">${icon("users")} Add members</button>
-          <button type="button" class="community-action-secondary" data-community-browse>${icon("plus")} Add communities</button>
-          <button type="button" class="community-action-secondary" data-community-info="about">${icon("info")} About community</button>
-          <button type="button" class="community-action-secondary" data-mute-community="${escapeHtml(community.id)}" ${community.demoPreview ? "disabled" : ""}>${icon("mute")}${muted ? "Unmute community" : "Mute community"}</button>
-        </div>
-      </section>
-      <nav class="community-hub-tabs" aria-label="Community sections">
-        <button type="button" class="${communityTab ? "active" : ""}" data-community-tab="communities">Communities (${allChannels.filter((channel) => channel.kind === "community" && channel.joined).length})</button>
-        <button type="button" data-community-tab="about">About &amp; Info</button>
-        <button type="button" data-community-tab="members">Members (${community.members.length})</button>
-        <button type="button" class="${!communityTab ? "active" : ""}" data-community-tab="feed">Feed</button>
-      </nav>
-      ${communityTab ? `<section class="community-hub-list">
-        ${announcements.length ? `<h3>Announcements</h3>${announcements.map(communityChannelCard).join("")}` : ""}
-        <header class="community-list-heading"><div><h3>Your communities</h3><small>Sample communities · preview only</small></div><span class="community-section-count">${joined.length}</span></header>
-        ${joined.map(communityChannelCard).join("") || `<p class="community-list-empty">No community previews match your search.</p>`}
-        <header class="community-list-heading"><div><h3>Discover communities</h3><small>Join or request access to a community</small></div><span class="community-section-count">${discover.length}</span></header>
-        ${discover.map(communityChannelCard).join("") || `<p class="community-list-empty">No community previews match your search.</p>`}
-        <p class="community-preview-note">These sample communities are read-only previews and aren’t saved to your account.</p>
-      </section>` : `<section class="community-hub-feed">
-        ${isMember && !community.demoPreview ? `<button type="button" class="community-start-thread" data-compose-community>${icon("edit")} Start a thread</button>` : ""}
-        ${feedHtml}
-      </section>`}
-    </section>`;
-  }
-
-  function communityInfoHtml(community) {
-    const uid = state.currentUser.uid;
-    const people = state.people || [];
-    const owner = people.find((person) => person.uid === community.ownerUid) ||
-      state.users[community.ownerUid] || {};
-    const admins = new Set(
-      Array.isArray(community.adminUids) && community.adminUids.length
-        ? community.adminUids
-        : [community.ownerUid]
-    );
-    const adminNames = [...admins]
-      .map((adminUid) => people.find((person) => person.uid === adminUid)?.displayName ||
-        (adminUid === uid ? state.currentUser.displayName : "Member"))
-      .join(", ");
-    const created = community.createdAtMs
-      ? new Date(community.createdAtMs).toLocaleDateString(undefined, {
-        month: "short",
-        day: "numeric",
-        year: "numeric"
-      })
-      : "Date unavailable";
-    const muted = (state.users[uid]?.mutedCommunityIds || []).includes(community.id);
-    const members = community.members.includes(community.ownerUid)
-      ? [community.ownerUid, ...community.members.filter((memberUid) => memberUid !== community.ownerUid)]
-      : [...community.members];
-    return `<section class="community-info-page">
-      <section class="community-info-about">
-        <h3>About this community</h3>
-        <p>${escapeHtml(community.description || "No description provided.")}</p>
-        <dl>
-          <div><dt>Created by</dt><dd>${escapeHtml(owner.displayName || (community.ownerUid === uid ? state.currentUser.displayName : "ChatLedger member") || "ChatLedger member")}</dd></div>
-          <div><dt>Admins</dt><dd>${escapeHtml(adminNames || "No admins listed")}</dd></div>
-          <div><dt>Created</dt><dd>${escapeHtml(created)}</dd></div>
-          <div><dt>Visibility</dt><dd>${community.isPrivate ? "Private community" : "Public community"}</dd></div>
-        </dl>
-        <div class="community-info-actions">
-          ${community.demoPreview
-            ? `<span class="com-meta">Demo preview · community actions are read-only.</span>`
-            : `<button type="button" data-mute-community="${escapeHtml(community.id)}">${icon("mute")}${muted ? "Unmute community" : "Mute community"}</button>
-               ${community.members.includes(uid) && community.ownerUid !== uid ? `<button type="button" data-com="leave" data-id="${escapeHtml(community.id)}">${icon("logout")}Leave community</button>` : ""}`}
-        </div>
-      </section>
-      <section class="community-info-members" id="communityMembersSection">
-        <header><div><h3>Members</h3><small>${community.members.length} member${community.members.length === 1 ? "" : "s"}</small></div></header>
-        <div class="community-member-list">
-          ${members.map((memberUid) => {
-            const person = people.find((item) => item.uid === memberUid) || state.users[memberUid] || {};
-            const name = person.displayName || (memberUid === uid ? state.currentUser.displayName : "ChatLedger member") || "ChatLedger member";
-            const role = memberUid === community.ownerUid ? "Creator · admin" : admins.has(memberUid) ? "Admin" : "Member";
-            return `<button type="button" class="community-info-member" data-open-profile="${escapeHtml(memberUid)}">
-              <span class="community-member-avatar">${renderAvatar(name, person.photoURL || "")}</span>
-              <span><strong>${escapeHtml(name)}${memberUid === uid ? " (you)" : ""}</strong><small>${role}</small></span>
-              <span class="community-member-chevron">${icon("back")}</span>
-            </button>`;
-          }).join("")}
-        </div>
-      </section>
-    </section>`;
   }
 
   /* Rich composer: the editor shows formatting, posts are still stored as markdown */
@@ -3601,10 +3405,6 @@
     heart: '<path d="M12 21C5 16 3 12 3 8.500a4.500 4.500 0 019-1 4.500 4.500 0 019 1c0 3.500-2 7.500-9 12.500z"/>',
     chat: '<path d="M21 12a8 8 0 01-8 8H4l2-3a8 8 0 1115-5z"/>',
     search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
-    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
-    mute: '<path d="M11 5L6 9H3v6h3l5 4z"/><path d="m17 9 5 6M22 9l-5 6"/>',
-    globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 010 18M12 3a15 15 0 000 18"/>',
-    megaphone: '<path d="M3 11v2a2 2 0 002 2h2l10 5V4L7 9H5a2 2 0 00-2 2z"/><path d="m7 15 2 5h4"/>',
     image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="M21 15l-5-5L5 20"/>',
     poll: '<path d="M4 19V5M4 19h16"/><path d="M8 15v-4M12 15V7M16 15V9"/>',
     camera: '<path d="M4 7h3l2-3h6l2 3h3a2 2 0 012 2v9a2 2 0 01-2 2H4a2 2 0 01-2-2V9a2 2 0 012-2z"/><circle cx="12" cy="13" r="3"/>',
@@ -3972,7 +3772,7 @@
           <p>Share formatted threads and polls, react and reply, and post stories that expire after 24 hours.</p>
           <div class="settings-about-grid">
             <div><b>Connect</b><span>Follow people, respond to private follow requests, and mention members.</span></div>
-            <div><b>Explore</b><span>Discover public spaces, request access to private ones, and keep up with new posts.</span></div>
+            <div><b>Explore</b><span>Discover communities, join private groups, and keep up with their posts.</span></div>
             <div><b>Stay in touch</b><span>Send direct messages and see requests, mentions, reposts, and other activity.</span></div>
             <div><b>Make it yours</b><span>Save or archive threads, manage profile controls, and choose privacy and appearance settings.</span></div>
           </div>
@@ -4153,7 +3953,6 @@
       </section>` : "";
 
     const composerHtml = (state.composerOpen && state.dashTab === "feed" &&
-      state.communityView !== "info" &&
       (!activeCommunity || activeCommunity.members.includes(user.uid))) ? `
       <div class="ovl feed-composer-overlay" data-composer-overlay>
         <section class="ovl-card feed-composer-dialog" role="dialog" aria-modal="true" aria-label="Create a post">
@@ -4413,12 +4212,37 @@
 
           <!-- Center Threads Feed Column -->
           <div class="dash-center-shell ${state.dashTab === "feed" ? "dash-center-shell-home-feed" : ""}">
-            ${state.dashTab === "feed" && !activeCommunity
-              ? ""
-              : activeCommunity
-                ? communityPageHeader(activeCommunity)
-                : `<div class="dash-feed-header"><div><h2>${escapeHtml(meta.title)}</h2><p>${escapeHtml(meta.desc)}</p></div></div>`}
-            ${!activeCommunity && state.dashTab !== "profile" && state.dashTab !== "communities" && state.dashTab !== "activity" && state.dashTab !== "settings" && state.dashTab !== "messages" ? `
+            ${state.dashTab === "feed" && !activeCommunity ? "" : `<div class="dash-feed-header${activeCommunity ? " community-feed-header" : ""}">
+              <div class="${activeCommunity ? "community-feed-heading" : ""}">
+                ${activeCommunity ? `<button type="button" class="community-back-button" data-community-back aria-label="Back to communities" title="Back to communities">${icon("back")}</button>` : ""}
+                <h2>${escapeHtml(activeCommunity?.name || meta.title)}</h2>
+                ${activeCommunity?.description
+                  ? `<p class="community-tagline">${escapeHtml(activeCommunity.description)}</p>`
+                  : !activeCommunity
+                    ? `<p>${escapeHtml(meta.desc)}</p>`
+                    : ""}
+              </div>
+              ${activeCommunity ? `<div class="community-header-actions">
+                ${!activeCommunity.members.includes(user.uid) && !activeCommunity.demoPreview
+                  ? `<button type="button" class="btn btn-primary btn-sm" data-com="join" data-id="${escapeHtml(activeCommunity.id)}">Join community</button>`
+                  : ""}
+                ${activeCommunity.members.includes(user.uid) && !activeCommunity.demoPreview
+                  ? `<button type="button" class="btn btn-primary btn-sm" data-compose-community aria-label="Start a thread">Start a thread</button>`
+                  : ""}
+                <button type="button" class="btn btn-secondary btn-sm" data-members="${escapeHtml(activeCommunity.id)}">${icon("users")} ${activeCommunity.members.length} members</button>
+                ${activeCommunity.demoPreview
+                  ? `<span class="com-meta">Demo preview · read-only</span>`
+                  : `<details class="community-overflow-menu">
+                  <summary class="community-overflow-trigger" aria-label="Community options" title="Community options">${icon("more")}</summary>
+                  <div class="community-overflow-actions" role="group" aria-label="Community options">
+                    ${activeCommunity.members.includes(user.uid) && activeCommunity.ownerUid !== user.uid ? `<button type="button" data-com="leave" data-id="${escapeHtml(activeCommunity.id)}">Leave community</button>` : ""}
+                    <button type="button" data-mute-community="${escapeHtml(activeCommunity.id)}">${mutedCommunityIds.includes(activeCommunity.id) ? "Unmute community" : "Mute community"}</button>
+                    ${activeCommunity.members.includes(user.uid) && (activeCommunity.ownerUid === user.uid || activeCommunityAdmins.includes(user.uid)) ? `<button type="button" data-community-settings="${escapeHtml(activeCommunity.id)}">Community settings</button>` : ""}
+                  </div>
+                </details>`}
+              </div>` : ""}
+            </div>`}
+            ${state.dashTab !== "profile" && state.dashTab !== "communities" && state.dashTab !== "activity" && state.dashTab !== "settings" && state.dashTab !== "messages" ? `
               <div class="dash-search-bar">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="color:var(--ink-muted);"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
                 <input id="dashSearchInput" class="dash-search-input" type="text" value="${escapeHtml(state.dashSearch)}" placeholder="${state.searchMode === "people" ? "Search people by name or username..." : "Search posts, tags, or authors..."}" />
@@ -4436,13 +4260,9 @@
                 <button type="button" class="seg-btn ${state.feedMode === "following" ? "active" : ""}" data-feed-mode="following">Following</button>
               </div>
             ` : ""}
-            ${activeCommunity ? "" : suggestedPeopleHtml}
+            ${suggestedPeopleHtml}
             ${composerHtml}
-            <div class="${state.dashTab === "messages" ? "dashboard-message-content" : activeCommunity ? "community-content-container" : state.dashTab === "feed" ? "home-feed-posts" : ""}">${activeCommunity
-              ? state.communityView === "info"
-                ? communityInfoHtml(activeCommunity)
-                : communityHubHtml(activeCommunity, feedBodyHtml)
-              : state.dashTab === "profile" ? `<div class="prof-head">
+            <div class="${state.dashTab === "messages" ? "dashboard-message-content" : state.dashTab === "feed" ? "home-feed-posts" : ""}">${state.dashTab === "profile" ? `<div class="prof-head">
               ${profCover ? `<img src="${escapeHtml(profCover)}" alt="Profile cover" style="width:100%;height:130px;object-fit:cover;border-radius:12px;">` : ""}
               <div class="account-hero-avatar">${renderAvatar(profName, profPhoto)}</div>
               <div style="flex:1; min-width:180px;">
@@ -4455,13 +4275,13 @@
                 <div class="prof-stats"><div><b>${profilePosts.length}</b><span>Posts</span></div><button type="button" class="profile-stat-button" data-profile-users="followers"><b>${followers.length}</b><span>Followers</span></button><button type="button" class="profile-stat-button" data-profile-users="following"><b>${following.length}</b><span>Following</span></button><div><b>${profileReplies.reduce((sum, post) => sum + post.comments.filter((comment) => comment.authorUid === profileUid).length, 0)}</b><span>Replies</span></div>${isOwnProfile ? `<div><b>${totalLikesReceived}</b><span>Likes received</span></div>` : ""}</div>
               </div>
               ${isOwnProfile ? `<button type="button" class="btn btn-secondary btn-sm" id="editProfileBtn">Edit profile</button><button type="button" class="btn btn-secondary btn-sm" data-dash-tab="settings" title="Settings" aria-label="Settings">${icon("sliders")}</button>` : `<button type="button" class="btn btn-ghost btn-sm" data-about-profile="${escapeHtml(profileUid)}">About</button>${pu.demoPreview ? "" : `<button type="button" class="btn btn-secondary btn-sm" data-profile-controls="${escapeHtml(profileUid)}">More</button>`}<button type="button" class="btn ${iFollow ? "btn-secondary" : "btn-primary"} btn-sm" data-follow="${escapeHtml(profileUid)}" ${pu.demoPreview || blockedUids.includes(profileUid) || (pu.blockedUids || []).includes(user.uid) ? "disabled" : ""}>${pu.demoPreview ? "Demo" : blockedUids.includes(profileUid) ? "Blocked" : iFollow ? "Unfollow" : state.followRequested ? "Requested" : "Follow"}</button><button type="button" class="btn btn-secondary btn-sm" data-message-user="${escapeHtml(profileUid)}" ${pu.demoPreview || blockedUids.includes(profileUid) || (pu.blockedUids || []).includes(user.uid) ? "disabled" : ""}>${icon("chat")} Message</button>`}
-            </div><div class="profile-tabs">${["posts", "replies", "media", "reposts"].map((tab) => `<button type="button" class="profile-tab ${state.profileTab === tab ? "active" : ""}" data-profile-tab="${tab}">${tab.charAt(0).toUpperCase() + tab.slice(1)}</button>`).join("")}</div>` : messageHtml || activityHtml || settingsHtml || feedBodyHtml}</div>
-            ${state.dashTab === "feed" && !activeCommunity && state.feedHasMore
+            </div><div class="profile-tabs">${["posts", "replies", "media", "reposts"].map((tab) => `<button type="button" class="profile-tab ${state.profileTab === tab ? "active" : ""}" data-profile-tab="${tab}">${tab.charAt(0).toUpperCase() + tab.slice(1)}</button>`).join("")}</div>` : ""}${messageHtml || activityHtml || settingsHtml || feedBodyHtml}            </div>
+            ${state.dashTab === "feed" && state.feedHasMore
               ? `<div class="feed-load-more home-feed-load-more"><button type="button" class="btn btn-secondary btn-sm" data-load-more-posts ${state.feedLoadingMore ? "disabled" : ""}>${state.feedLoadingMore ? "Loading…" : "Load older posts"}</button></div>`
               : ""}
           </div>
 
-          ${state.dashTab === "feed" && !activeCommunity ? `
+          ${state.dashTab === "feed" ? `
             <aside class="dash-aside">
               <div class="dash-widget">
                 <span class="section-kicker" style="margin-bottom:8px;">Most Saved &amp; Liked</span>
@@ -4478,11 +4298,7 @@
             </aside>` : ""}
         </div>
       </div>
-      ${activeCommunity && state.communityView === "hub"
-        ? `<button type="button" class="community-create-fab" data-community-create aria-label="Create community">${icon("plus")} Create community</button>`
-        : state.dashTab === "feed" && !activeCommunity
-          ? `<button type="button" class="feed-compose-fab" data-compose-nav aria-label="Create a post" title="Create a post">${icon("plus")}</button>`
-          : ""}
+      ${state.dashTab === "feed" ? `<button type="button" class="feed-compose-fab" data-compose-nav aria-label="Create a post" title="Create a post">${icon("plus")}</button>` : ""}
       ${profileEditorHtml}
     `;
 
@@ -4654,97 +4470,6 @@
     });
     container.querySelectorAll("[data-members]").forEach((el) => el.addEventListener("click", () => openMembers(el.dataset.members)));
     container.querySelectorAll("[data-community-settings]").forEach((el) => el.addEventListener("click", () => openCommunitySettings(el.dataset.communitySettings)));
-    container.querySelectorAll("[data-community-info]").forEach((button) => {
-      button.addEventListener("click", () => {
-        state.communityView = "info";
-        state.communityInfoFocus = button.dataset.communityInfo || "about";
-        state.composerOpen = false;
-        renderDashboard();
-        if (state.communityInfoFocus === "members") {
-          requestAnimationFrame(() => document.getElementById("communityMembersSection")?.scrollIntoView({ block: "start" }));
-        }
-      });
-    });
-    container.querySelectorAll("[data-community-tab]").forEach((button) => {
-      button.addEventListener("click", () => {
-        const tab = button.dataset.communityTab;
-        if (tab === "about" || tab === "members") {
-          state.communityView = "info";
-          state.communityInfoFocus = tab;
-          state.composerOpen = false;
-          renderDashboard();
-          if (tab === "members") {
-            requestAnimationFrame(() => document.getElementById("communityMembersSection")?.scrollIntoView({ block: "start" }));
-          }
-          return;
-        }
-        state.communityHubTab = tab === "feed" ? "feed" : "communities";
-        renderDashboard();
-      });
-    });
-    container.querySelectorAll("[data-community-search-toggle]").forEach((button) => {
-      button.addEventListener("click", () => {
-        state.communitySearchOpen = !state.communitySearchOpen;
-        if (!state.communitySearchOpen) state.communityChannelQuery = "";
-        renderDashboard();
-        if (state.communitySearchOpen) {
-          requestAnimationFrame(() => document.querySelector("[data-community-channel-search]")?.focus());
-        }
-      });
-    });
-    const communityChannelSearch = container.querySelector("[data-community-channel-search]");
-    if (communityChannelSearch) {
-      communityChannelSearch.addEventListener("input", (event) => {
-        const input = event.currentTarget;
-        state.communityChannelQuery = input.value;
-        const caret = input.selectionStart;
-        renderDashboard();
-        const next = document.querySelector("[data-community-channel-search]");
-        if (next) {
-          next.focus();
-          next.setSelectionRange(caret, caret);
-        }
-      });
-    }
-    container.querySelectorAll("[data-community-share]").forEach((button) => {
-      button.addEventListener("click", async () => {
-        const community = state.community;
-        if (!community) return;
-        try {
-          if (navigator.share) {
-            await navigator.share({
-              title: community.name,
-              text: `${community.name}\n${community.description || ""}`,
-              url: window.location.href
-            });
-          } else if (navigator.clipboard?.writeText) {
-            await navigator.clipboard.writeText(`${community.name}\n${window.location.href}`);
-            showToast("Community link copied.");
-          } else {
-            showToast("Sharing isn’t available in this browser.");
-          }
-        } catch (error) {
-          if (error?.name !== "AbortError") {
-            showToast("Could not share this community: " + ((error && (error.message || error.code)) || "error"));
-          }
-        }
-      });
-    });
-    container.querySelectorAll("[data-community-browse]").forEach((button) => {
-      button.addEventListener("click", () => {
-        openCommunity(null);
-        state.dashTab = "communities";
-        renderDashboard();
-      });
-    });
-    container.querySelectorAll("[data-community-create]").forEach((button) => {
-      button.addEventListener("click", () => {
-        openCommunity(null);
-        state.dashTab = "communities";
-        renderDashboard();
-        requestAnimationFrame(() => document.querySelector('[data-com-field="newName"]')?.focus());
-      });
-    });
     container.querySelectorAll("[data-mute-community]").forEach((el) => el.addEventListener("click", () => {
       const id = el.dataset.muteCommunity;
       setProfileList("mutedCommunityIds", id, !mutedCommunityIds.includes(id));
@@ -5009,13 +4734,6 @@
       button.addEventListener("click", () => {
         openCommunity(null);
         state.dashTab = "communities";
-        renderDashboard();
-      });
-    });
-    container.querySelectorAll("[data-community-hub-back]").forEach((button) => {
-      button.addEventListener("click", () => {
-        state.communityView = "hub";
-        state.communityInfoFocus = "about";
         renderDashboard();
       });
     });
