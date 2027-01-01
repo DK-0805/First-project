@@ -2320,7 +2320,7 @@
     o.innerHTML = `
       <section class="ovl-card community-members-dialog" role="dialog" aria-modal="true" aria-label="${escapeHtml(c.name)} members">
         <div class="community-members-heading">
-          <div><strong>${escapeHtml(c.name)}</strong><small>${c.members.length} member${c.members.length === 1 ? "" : "s"}</small></div>
+          <div><strong>${escapeHtml(c.name)}</strong></div>
           <button type="button" class="btn btn-ghost btn-sm" data-close>Close</button>
         </div>
         <section class="community-members-about" aria-labelledby="communityAboutHeading">
@@ -2339,7 +2339,7 @@
                  ${c.members.includes(uid) && c.ownerUid !== uid ? `<button type="button" class="btn btn-ghost btn-sm" data-members-leave>Leave community</button>` : ""}`}
           </div>
         </section>
-        <div class="community-members-list-heading"><strong>Members</strong></div>
+        <div class="community-members-list-heading"><strong>Members</strong><span>${c.members.length} member${c.members.length === 1 ? "" : "s"}</span></div>
         <div class="community-members-list" id="memList">Loading members…</div>
       </section>`;
     o.addEventListener("click", (e) => {
@@ -3392,6 +3392,7 @@
     chat: '<path d="M21 12a8 8 0 01-8 8H4l2-3a8 8 0 1115-5z"/>',
     search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
     image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="M21 15l-5-5L5 20"/>',
+    poll: '<path d="M4 19V5M4 19h16"/><path d="M8 15v-4M12 15V7M16 15V9"/>',
     camera: '<path d="M4 7h3l2-3h6l2 3h3a2 2 0 012 2v9a2 2 0 01-2 2H4a2 2 0 01-2-2V9a2 2 0 012-2z"/><circle cx="12" cy="13" r="3"/>',
     repeat: '<path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 013-3h15M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 01-3 3H3"/>',
     share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 10.7l6.8-4.4M8.6 13.3l6.8 4.4"/>',
@@ -3556,10 +3557,10 @@
         (p.authorName || "").toLowerCase().includes(q)
       );
     }
-    const matchingPeople = q && state.searchMode === "people"
+    const matchingPeople = state.searchMode === "people"
       ? state.people.filter((person) =>
           person.uid !== user.uid &&
-          `${person.displayName || ""} ${person.username || ""}`.toLowerCase().includes(q)
+          (!q || `${person.displayName || ""} ${person.username || ""}`.toLowerCase().includes(q))
         )
       : [];
 
@@ -3761,7 +3762,6 @@
             <div><b>Stay in touch</b><span>Send direct messages and see requests, mentions, reposts, and other activity.</span></div>
             <div><b>Make it yours</b><span>Save or archive threads, manage profile controls, and choose privacy and appearance settings.</span></div>
           </div>
-          <small>Your profile, posts, communities, and conversations use the same Firebase account and shared data on both clients.</small>
         </div>
       </section>` : "";
     const inboxSearchQuery = state.messageQuery.trim().toLowerCase();
@@ -3866,12 +3866,15 @@
                  <div class="message-bubble">
                    ${editing
                      ? `<div class="message-edit-box"><textarea class="edit-box" data-message-edit-input maxlength="2000" rows="3">${escapeHtml(state.editingMessageText)}</textarea><div class="message-edit-actions"><button type="button" class="btn btn-ghost btn-sm" data-message-edit-cancel>Cancel</button><button type="button" class="btn btn-primary btn-sm" data-message-edit-save="${escapeHtml(message.id)}">Save</button></div></div>`
-                     : `${formatPostHtml(message.text || "")}${mine && !activeConversation?.demoPreview ? `<button type="button" class="message-edit-button" data-message-edit="${escapeHtml(message.id)}" data-message-text="${escapeHtml(message.text || "")}" aria-label="Edit message" title="Edit message">${icon("edit")}</button>` : ""}`}
-                   <small class="message-bubble-meta">
-                     <span>${formatRelativeTime(message.createdAtMs)}</span>
-                     ${message.editedAtMs ? `<span>edited</span>` : ""}
-                     ${mine ? `<span class="message-receipt" aria-label="${isRead ? "Read" : "Sent"}">${icon(isRead ? "checks" : "check")}</span>` : ""}
-                   </small>
+                     : `<div class="message-bubble-content">
+                         <div class="message-bubble-text">${formatPostHtml(message.text || "")}</div>
+                         ${mine && !activeConversation?.demoPreview ? `<button type="button" class="message-edit-button" data-message-edit="${escapeHtml(message.id)}" data-message-text="${escapeHtml(message.text || "")}" aria-label="Edit message" title="Edit message">${icon("edit")}</button>` : ""}
+                         <small class="message-bubble-meta">
+                           <span>${formatRelativeTime(message.createdAtMs)}</span>
+                           ${message.editedAtMs ? `<span>edited</span>` : ""}
+                           ${mine ? `<span class="message-receipt" aria-label="${isRead ? "Read" : "Sent"}">${icon(isRead ? "checks" : "check")}</span>` : ""}
+                         </small>
+                       </div>`}
                  </div>
                </div>`;
              }).join("") : `<div class="message-thread-empty">Say hello to start the conversation.</div>`}
@@ -3982,20 +3985,20 @@
           <div class="format-toolbar">
             <div class="composer-tool-groups">
               <div class="format-btn-group" aria-label="Text formatting">
-                <button type="button" class="format-btn" data-fmt="bold" title="Bold (**text**)">B</button>
-                <button type="button" class="format-btn" data-fmt="italic" title="Italic (*text*)" style="font-style:italic;">I</button>
-                <button type="button" class="format-btn" data-fmt="strike" title="Strikethrough (~~text~~)" style="text-decoration:line-through;">S</button>
-                <button type="button" class="format-btn mono ${state.composerCodeMode ? "active" : ""}" data-fmt="code" title="Inline Code (\`code\`)">&lt;/&gt;</button>
-                <button type="button" class="format-btn" data-fmt="list" title="Bullet List (- item)">• List</button>
-                <button type="button" class="format-btn" data-fmt="quote" title="Quote (> text)">❝</button>
+                <button type="button" class="format-btn" data-fmt="bold" title="Bold (**text**)" aria-label="Bold">B</button>
+                <button type="button" class="format-btn" data-fmt="italic" title="Italic (*text*)" aria-label="Italic" style="font-style:italic;">I</button>
+                <button type="button" class="format-btn" data-fmt="strike" title="Strikethrough (~~text~~)" aria-label="Strikethrough" style="text-decoration:line-through;">S</button>
+                <button type="button" class="format-btn mono ${state.composerCodeMode ? "active" : ""}" data-fmt="code" title="Inline Code (\`code\`)" aria-label="Inline code">&lt;/&gt;</button>
+                <button type="button" class="format-btn" data-fmt="list" title="Bullet List (- item)" aria-label="Bullet list">•</button>
+                <button type="button" class="format-btn" data-fmt="quote" title="Quote (> text)" aria-label="Quote">❝</button>
               </div>
               <div class="format-btn-group" aria-label="Add content">
-                <button type="button" class="format-btn ${state.emojiOpen ? "active" : ""}" id="toggleEmojiBtn" title="Insert Emoji">${icon("smile")} Emoji</button>
-                <button type="button" class="format-btn" id="attachMediaBtn" title="Firebase Storage setup is required" disabled>${icon("image")} Media</button>
-                <button type="button" class="format-btn" id="takePhotoBtn" title="Firebase Storage setup is required" disabled>${icon("camera")} Camera</button>
-                <button type="button" class="format-btn" id="attachGifBtn" title="Firebase Storage setup is required" disabled>GIF</button>
-                <button type="button" class="format-btn" id="attachStickerBtn" title="Firebase Storage setup is required" disabled>Sticker</button>
-                <button type="button" class="format-btn ${state.composerPoll ? "active" : ""}" id="togglePollBtn" title="Add a poll">Poll</button>
+                <button type="button" class="format-btn ${state.emojiOpen ? "active" : ""}" id="toggleEmojiBtn" title="Insert emoji" aria-label="Insert emoji">${icon("smile")}</button>
+                <button type="button" class="format-btn" id="attachMediaBtn" title="Firebase Storage setup is required" aria-label="Add media" disabled>${icon("image")}</button>
+                <button type="button" class="format-btn" id="takePhotoBtn" title="Firebase Storage setup is required" aria-label="Take photo" disabled>${icon("camera")}</button>
+                <button type="button" class="format-btn" id="attachGifBtn" title="Firebase Storage setup is required" aria-label="Add GIF" disabled>GIF</button>
+                <button type="button" class="format-btn" id="attachStickerBtn" title="Firebase Storage setup is required" aria-label="Add sticker" disabled>▧</button>
+                <button type="button" class="format-btn ${state.composerPoll ? "active" : ""}" id="togglePollBtn" title="Add a poll" aria-label="Add a poll">${icon("poll")}</button>
               </div>
             </div>
 
@@ -4032,9 +4035,9 @@
             <span><strong>${escapeHtml(person.displayName || "Member")}</strong>${person.username ? `<small>@${escapeHtml(person.username)}</small>` : ""}</span>
           </button>`).join("")}</div>`
       : `<div class="dash-empty"><h3>No people found</h3><p>Try a different name or username.</p></div>`;
-    const peopleSearchHtml = q
+    const peopleSearchHtml = matchingPeople.length
       ? peopleResultsHtml
-      : `<div class="dash-empty"><h3>Search for people</h3><p>Enter a name or username to find a member.</p></div>`;
+      : `<div class="dash-empty"><h3>${q ? "No people found" : "No people to show"}</h3><p>${q ? "Try a different name or username." : "Members will appear here when available."}</p></div>`;
     const feedBodyHtml = state.dashTab === "communities" ? communitiesHtml() :
       ["activity", "settings", "messages"].includes(state.dashTab) ? "" :
       state.searchMode === "people" ? peopleSearchHtml :
@@ -4200,7 +4203,7 @@
           <div class="dash-center-shell ${state.dashTab === "feed" ? "dash-center-shell-home-feed" : ""}">
             ${state.dashTab === "feed" && !activeCommunity ? "" : `<div class="dash-feed-header${activeCommunity ? " community-feed-header" : ""}">
               <div class="${activeCommunity ? "community-feed-heading" : ""}">
-                ${activeCommunity ? `<button type="button" class="community-back-button" data-community-back aria-label="Back to communities">${icon("back")}<span>Communities</span></button>` : ""}
+                ${activeCommunity ? `<button type="button" class="community-back-button" data-community-back aria-label="Back to communities" title="Back to communities">${icon("back")}</button>` : ""}
                 <h2>${escapeHtml(activeCommunity?.name || meta.title)}</h2>
                 ${activeCommunity?.description
                   ? `<p class="community-tagline">${escapeHtml(activeCommunity.description)}</p>`
