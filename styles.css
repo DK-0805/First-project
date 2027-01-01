@@ -3329,8 +3329,40 @@ button {
   line-height: 1;
 }
 
-.message-filters {
-  padding-inline: 10px;
+.message-filter-pills {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-block: 8px;
+  padding-inline: 12px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.message-filter-pills::-webkit-scrollbar {
+  display: none;
+}
+
+.message-filter-pill {
+  flex: 0 0 auto;
+  min-height: 34px;
+  padding: 6px 14px;
+  border: 1px solid var(--border-light);
+  border-radius: 9999px;
+  background: var(--bg-subtle);
+  color: var(--ink-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+
+.message-filter-pill.active {
+  border-color: var(--indigo-600);
+  background: var(--indigo-600);
+  color: var(--ink-inverse);
 }
 
 .message-inbox-list::-webkit-scrollbar {
@@ -4401,7 +4433,46 @@ button.mem-row{cursor:pointer}
   position: sticky;
   top: var(--header-h);
   z-index: 20;
+  gap: 0;
+  overflow-x: hidden;
   background: var(--bg-page);
+}
+
+.profile-tabs::before {
+  position: absolute;
+  inset-inline-start: calc(var(--profile-tab-offset, 0%) + var(--profile-swipe-offset, 0%) + 8px);
+  inset-block-end: -1px;
+  width: calc(25% - 16px);
+  height: 3px;
+  border-radius: 999px;
+  background: var(--indigo-600);
+  content: "";
+  pointer-events: none;
+  transition: inset-inline-start 180ms ease;
+}
+
+.profile-tabs.is-swiping::before {
+  transition: none;
+}
+
+.profile-tabs .profile-tab {
+  flex: 1 1 25%;
+  min-width: 0;
+  text-align: center;
+}
+
+.profile-tabs .profile-tab.active::after {
+  display: none;
+}
+
+.profile-tab-content {
+  min-width: 0;
+  touch-action: pan-y;
+}
+
+.profile-tab-content.is-swiping {
+  cursor: grabbing;
+  user-select: none;
 }
 
 @media (max-width: 860px) {

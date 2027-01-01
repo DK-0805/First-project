@@ -3838,14 +3838,14 @@
            <span>${icon("search")}</span>
            <input id="messageSearchInput" type="search" value="${escapeHtml(state.messageQuery)}" placeholder="Search conversations" aria-label="Search conversations">
          </label>
-         <div class="underline-tab-bar message-filters" role="tablist" aria-label="Conversation filter">
+         <div class="message-filter-pills" role="group" aria-label="Conversation filter">
            ${[
              ["all", "All"],
              ["unread", "Unread"],
              ["read", "Read"],
              ["unanswered", "Unanswered"],
              ["requests", "Requests"]
-           ].map(([filter, label]) => `<button type="button" role="tab" aria-selected="${state.messageFilter === filter}" class="${state.messageFilter === filter ? "active" : ""}" data-message-filter="${filter}">${label}</button>`).join("")}
+           ].map(([filter, label]) => `<button type="button" class="message-filter-pill ${state.messageFilter === filter ? "active" : ""}" aria-pressed="${state.messageFilter === filter}" data-message-filter="${filter}">${label}</button>`).join("")}
          </div>
          <div class="message-inbox-list">
            ${messageConversations.length ? messageConversations.map((conversation) => {
@@ -4284,7 +4284,7 @@
                 <div class="prof-stats"><div><b>${profilePosts.length}</b><span>Posts</span></div><button type="button" class="profile-stat-button" data-profile-users="followers"><b>${followers.length}</b><span>Followers</span></button><button type="button" class="profile-stat-button" data-profile-users="following"><b>${following.length}</b><span>Following</span></button><div><b>${profileReplies.reduce((sum, post) => sum + post.comments.filter((comment) => comment.authorUid === profileUid).length, 0)}</b><span>Replies</span></div>${isOwnProfile ? `<div><b>${totalLikesReceived}</b><span>Likes received</span></div>` : ""}</div>
               </div>
               ${isOwnProfile ? `<button type="button" class="btn btn-secondary btn-sm" id="editProfileBtn">Edit profile</button><button type="button" class="btn btn-secondary btn-sm" data-dash-tab="settings" title="Settings" aria-label="Settings">${icon("sliders")}</button>` : `<button type="button" class="btn btn-ghost btn-sm" data-about-profile="${escapeHtml(profileUid)}">About</button>${pu.demoPreview ? "" : `<button type="button" class="btn btn-secondary btn-sm" data-profile-controls="${escapeHtml(profileUid)}">More</button>`}<button type="button" class="btn ${iFollow ? "btn-secondary" : "btn-primary"} btn-sm" data-follow="${escapeHtml(profileUid)}" ${pu.demoPreview || blockedUids.includes(profileUid) || (pu.blockedUids || []).includes(user.uid) ? "disabled" : ""}>${pu.demoPreview ? "Demo" : blockedUids.includes(profileUid) ? "Blocked" : iFollow ? "Unfollow" : state.followRequested ? "Requested" : "Follow"}</button><button type="button" class="btn btn-secondary btn-sm" data-message-user="${escapeHtml(profileUid)}" ${pu.demoPreview || blockedUids.includes(profileUid) || (pu.blockedUids || []).includes(user.uid) ? "disabled" : ""}>${icon("chat")} Message</button>`}
-            </div><div class="underline-tab-bar profile-tabs" role="tablist">${["posts", "replies", "media", "reposts"].map((tab) => `<button type="button" class="profile-tab ${state.profileTab === tab ? "active" : ""}" role="tab" aria-selected="${state.profileTab === tab}" data-profile-tab="${tab}">${tab.charAt(0).toUpperCase() + tab.slice(1)}</button>`).join("")}</div>` : ""}${messageHtml || activityHtml || settingsHtml || feedBodyHtml}            </div>
+            </div>            <div class="underline-tab-bar profile-tabs" style="--profile-tab-offset:${["posts", "replies", "media", "reposts"].indexOf(state.profileTab) * 25}%" role="tablist">${["posts", "replies", "media", "reposts"].map((tab) => `<button type="button" class="profile-tab ${state.profileTab === tab ? "active" : ""}" role="tab" aria-selected="${state.profileTab === tab}" data-profile-tab="${tab}">${tab.charAt(0).toUpperCase() + tab.slice(1)}</button>`).join("")}</div>` : ""}${messageHtml || activityHtml || settingsHtml || (state.dashTab === "profile" ? `<div class="profile-tab-content">${feedBodyHtml}</div>` : feedBodyHtml)}            </div>
             ${state.dashTab === "feed" && state.feedHasMore
               ? `<div class="feed-load-more home-feed-load-more"><button type="button" class="btn btn-secondary btn-sm" data-load-more-posts ${state.feedLoadingMore ? "disabled" : ""}>${state.feedLoadingMore ? "Loading…" : "Load older posts"}</button></div>`
               : ""}
@@ -4596,10 +4596,75 @@
         statusButton.textContent = "Save status";
       }
     });
+    const profileTabBar = container.querySelector(".profile-tabs");
+    const profileTabContent = container.querySelector(".profile-tab-content");
+    const profileTabNames = ["posts", "replies", "media", "reposts"];
     container.querySelectorAll("[data-profile-tab]").forEach((el) => el.addEventListener("click", () => {
       state.profileTab = el.dataset.profileTab;
       renderDashboard();
+      requestAnimationFrame(() => container.querySelector(".profile-tab-content")?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
     }));
+    if (profileTabBar && profileTabContent) {
+      let startX = 0;
+      let startY = 0;
+      let startTime = 0;
+      let startIndex = 0;
+      let activePointerId = null;
+      let horizontalSwipe = false;
+      const clearProfileSwipe = () => {
+        horizontalSwipe = false;
+        activePointerId = null;
+        profileTabContent.classList.remove("is-swiping");
+        profileTabBar.classList.remove("is-swiping");
+        profileTabBar.style.removeProperty("--profile-swipe-offset");
+      };
+      profileTabContent.addEventListener("pointerdown", (event) => {
+        if (!event.isPrimary || (event.pointerType === "mouse" && event.button !== 0) ||
+            (event.target instanceof Element && event.target.closest("button,a,input,textarea,select,[contenteditable='true']"))) return;
+        activePointerId = event.pointerId;
+        startX = event.clientX;
+        startY = event.clientY;
+        startTime = Date.now();
+        startIndex = Math.max(0, profileTabNames.indexOf(state.profileTab));
+        horizontalSwipe = false;
+        profileTabContent.setPointerCapture(event.pointerId);
+      });
+      profileTabContent.addEventListener("pointermove", (event) => {
+        if (event.pointerId !== activePointerId) return;
+        const deltaX = event.clientX - startX;
+        const deltaY = event.clientY - startY;
+        if (Math.abs(deltaX) < 8 || Math.abs(deltaX) <= Math.abs(deltaY)) return;
+        horizontalSwipe = true;
+        profileTabContent.classList.add("is-swiping");
+        profileTabBar.classList.add("is-swiping");
+        const direction = getComputedStyle(profileTabBar).direction === "rtl" ? 1 : -1;
+        const progress = Math.max(
+          -startIndex,
+          Math.min(profileTabNames.length - 1 - startIndex, direction * deltaX / profileTabContent.clientWidth)
+        );
+        profileTabBar.style.setProperty("--profile-swipe-offset", `${progress * 25}%`);
+      });
+      profileTabContent.addEventListener("pointerup", (event) => {
+        if (event.pointerId !== activePointerId) return;
+        const deltaX = event.clientX - startX;
+        const direction = getComputedStyle(profileTabBar).direction === "rtl" ? 1 : -1;
+        const elapsed = Math.max(1, Date.now() - startTime);
+        const progress = direction * deltaX / profileTabContent.clientWidth;
+        const fastSwipe = Math.abs(deltaX) / elapsed > 0.45;
+        if (horizontalSwipe && (Math.abs(progress) >= 0.2 || fastSwipe)) {
+          const delta = Math.sign(progress);
+          const targetIndex = Math.max(0, Math.min(profileTabNames.length - 1, startIndex + delta));
+          if (targetIndex !== startIndex) {
+            state.profileTab = profileTabNames[targetIndex];
+            renderDashboard();
+            requestAnimationFrame(() => container.querySelector(".profile-tab-content")?.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+            return;
+          }
+        }
+        clearProfileSwipe();
+      });
+      profileTabContent.addEventListener("pointercancel", clearProfileSwipe);
+    }
     container.querySelectorAll("[data-search-mode]").forEach((el) => el.addEventListener("click", () => {
       state.searchMode = el.dataset.searchMode;
       renderDashboard();
