@@ -2326,19 +2326,26 @@
         <section class="community-members-about" aria-labelledby="communityAboutHeading">
           <h3 id="communityAboutHeading">About this community</h3>
           <p class="community-about-description">${escapeHtml(c.description || "No description provided.")}</p>
-          <div class="community-about-grid">
-            <div><strong>Created by</strong><span data-community-owner>${escapeHtml(owner?.displayName || "ChatLedger member")}</span></div>
-            <div><strong>Admins</strong><span data-community-admins>${escapeHtml(adminLabel || "No admins listed")}</span></div>
-            <div><strong>Created</strong><span>${escapeHtml(created)}</span></div>
-            <div><strong>Visibility</strong><span>${c.isPrivate ? "Private community" : "Public community"}</span></div>
+          <div class="community-about-meta">
+            <span>${c.members.length} member${c.members.length === 1 ? "" : "s"}</span>
+            <span>Created ${escapeHtml(created)}</span>
+            <span>${c.isPrivate ? "Private community" : "Public community"}</span>
           </div>
-          <div class="community-members-actions">
-            ${c.demoPreview
-              ? `<span class="com-meta">Demo preview · read-only</span>`
-              : `<button type="button" class="btn btn-secondary btn-sm" data-members-mute>${mutedCommunityIds.includes(c.id) ? "Unmute community" : "Mute community"}</button>
-                 ${c.members.includes(uid) && c.ownerUid !== uid ? `<button type="button" class="btn btn-ghost btn-sm" data-members-leave>Leave community</button>` : ""}`}
+          <div class="community-about-people">
+            <div><strong>Created by:</strong><span data-community-owner>${escapeHtml(owner?.displayName || "ChatLedger member")}</span></div>
+            <div><strong>Admins:</strong><span data-community-admins>${escapeHtml(adminLabel || "No admins listed")}</span></div>
           </div>
         </section>
+        <div class="community-members-actions" aria-label="Community actions">
+          ${c.demoPreview
+            ? `<div class="community-members-action-note">Demo preview · read-only</div>`
+            : `<button type="button" class="community-members-action" data-members-mute>
+                 <span><strong>${mutedCommunityIds.includes(c.id) ? "Unmute community" : "Mute community"}</strong><small>${mutedCommunityIds.includes(c.id) ? "Show community posts in your feed again." : "Pause community posts in your feed."}</small></span>
+               </button>
+               ${c.members.includes(uid) && c.ownerUid !== uid ? `<button type="button" class="community-members-action community-members-action-leave" data-members-leave>
+                 <span><strong>Leave community</strong><small>Remove this community from your memberships.</small></span>
+               </button>` : ""}`}
+        </div>
         <div class="community-members-list-heading"><strong>Members</strong><span>${c.members.length} member${c.members.length === 1 ? "" : "s"}</span></div>
         <div class="community-members-list" id="memList">Loading members…</div>
       </section>`;
@@ -2373,7 +2380,8 @@
       const name = u.displayName || (me ? state.currentUser.displayName : "") || (known && known.authorName) || "Member";
       const av = u.photoURL ? `<img src="${escapeHtml(u.photoURL)}" alt="" referrerpolicy="no-referrer" />` : escapeHtml(name.charAt(0).toUpperCase());
       const role = uid === c.ownerUid ? "Creator · admin" : admins.has(uid) ? "Admin" : "Member";
-      return `<button type="button" class="mem-row" data-uid="${escapeHtml(uid)}"><span class="user-avatar" style="width:34px;height:34px;">${av}</span><span class="community-member-copy"><strong>${escapeHtml(name)}${me ? " (you)" : ""}</strong><small>${role}</small></span>${uid === c.ownerUid ? '<span class="thread-pill">Creator</span>' : admins.has(uid) ? '<span class="thread-pill">Admin</span>' : ""}</button>`;
+      const roleClass = uid === c.ownerUid ? " is-creator" : admins.has(uid) ? " is-admin" : "";
+      return `<button type="button" class="mem-row" data-uid="${escapeHtml(uid)}"><span class="user-avatar" style="width:34px;height:34px;">${av}</span><span class="community-member-copy"><strong>${escapeHtml(name)}${me ? " (you)" : ""}</strong></span><span class="community-member-role${roleClass}">${escapeHtml(role)}</span></button>`;
     }).join("");
     list.querySelectorAll("[data-uid]").forEach((r) => r.addEventListener("click", () => openProfile(r.dataset.uid)));
     o.querySelector("[data-members-mute]")?.addEventListener("click", async (event) => {
