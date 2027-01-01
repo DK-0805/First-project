@@ -204,6 +204,28 @@ service cloud.firestore {
             && request.resource.data.lastReadAtMs[otherParticipant()]
               == resource.data.lastReadAtMs[otherParticipant()]
           )
+          ||
+          (
+            resource.data.lastSenderUid == request.auth.uid
+            && request.resource.data.lastSenderUid == resource.data.lastSenderUid
+            && request.resource.data.lastMessageId == resource.data.lastMessageId
+            && request.resource.data.lastMessageAtMs == resource.data.lastMessageAtMs
+            && request.resource.data.lastMessageText is string
+            && request.resource.data.lastMessageText.size() > 0
+            && request.resource.data.lastMessageText.size() <= 2000
+            && request.resource.data.updatedAtMs is int
+            && request.resource.data.unreadCounts == resource.data.unreadCounts
+            && request.resource.data.lastReadAtMs == resource.data.lastReadAtMs
+            && existsAfter(
+              /databases/$(database)/documents/conversations/$(conversationId)/messages/$(resource.data.lastMessageId)
+            )
+            && getAfter(
+              /databases/$(database)/documents/conversations/$(conversationId)/messages/$(resource.data.lastMessageId)
+            ).data.senderUid == request.auth.uid
+            && getAfter(
+              /databases/$(database)/documents/conversations/$(conversationId)/messages/$(resource.data.lastMessageId)
+            ).data.text == request.resource.data.lastMessageText
+          )
         );
       allow delete: if false;
 
@@ -248,7 +270,15 @@ service cloud.firestore {
           && getAfter(
             /databases/$(database)/documents/conversations/$(conversationId)
           ).data.lastMessageAtMs == request.resource.data.createdAtMs;
-        allow update, delete: if false;
+        allow update: if conversationParticipant()
+          && conversationMessageAllowed()
+          && request.resource.data.senderUid == request.auth.uid
+          && changed().hasOnly(['text', 'editedAtMs'])
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 2000
+          && request.resource.data.editedAtMs is int;
+        allow delete: if false;
       }
     }
 

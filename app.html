@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ChatLedger — WhatsApp Business CRM, Broadcasts & Sales ERP</title>
+  <title>ChatLedger</title>
   <meta name="description" content="Turn WhatsApp conversations into quotes, orders, and paid tax invoices. Official Meta Cloud API shared inbox, CRM pipelines, AI flows, broadcasts, inventory & WhatsApp OTP with zero markup." />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cdefs%3E%3ClinearGradient id='rim' x1='4' y1='4' x2='44' y2='44' gradientUnits='userSpaceOnUse'%3E%3Cstop offset='0%25' stop-color='%2334d399'/%3E%3Cstop offset='50%25' stop-color='%2306b6d4'/%3E%3Cstop offset='100%25' stop-color='%236366f1'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath d='M24 3L42 13.5V30.5L24 41L13.5 34.8L6 40.5L8.2 31.2L6 29.9V13.5L24 3Z' fill='%230b1120' stroke='url(%23rim)' stroke-width='2.4' stroke-linejoin='round'/%3E%3Cpath d='M32.5 17.5A10 10 0 1 0 32.5 29.5' stroke='%2334d399' stroke-width='4' stroke-linecap='round' fill='none'/%3E%3Cpath d='M22 14.5V27.5H33.5' stroke='%23ffffff' stroke-width='3.6' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3Cpath d='M33.5 12L35 15.2L38.2 16.7L35 18.2L33.5 21.4L32 18.2L28.8 16.7L32 15.2Z' fill='%2338bdf8'/%3E%3C/svg%3E" />
   <script>
@@ -1272,6 +1272,28 @@
             updatedAtMs: now,
             unreadCounts
           });
+        });
+      },
+      async updateDirectMessage(conversationId, messageId, senderUid, text) {
+        if (!activeDb) throw new Error("firestore-not-connected");
+        const messageText = String(text || "").trim();
+        if (!messageText || messageText.length > 2000) throw new Error("invalid-message-length");
+        const conversation = doc(activeDb, "conversations", conversationId);
+        const message = doc(activeDb, "conversations", conversationId, "messages", messageId);
+        const now = Date.now();
+        await runTransaction(activeDb, async (tx) => {
+          const conversationSnapshot = await tx.get(conversation);
+          const messageSnapshot = await tx.get(message);
+          const data = conversationSnapshot.data();
+          if (!conversationSnapshot.exists() ||
+              !(data?.participants || []).includes(senderUid) ||
+              messageSnapshot.data()?.senderUid !== senderUid) {
+            throw new Error("only-the-sender-can-edit");
+          }
+          tx.update(message, { text: messageText, editedAtMs: now });
+          if (data.lastMessageId === messageId) {
+            tx.update(conversation, { lastMessageText: messageText, updatedAtMs: now });
+          }
         });
       },
       async markConversationRead(conversationId, uid) {
