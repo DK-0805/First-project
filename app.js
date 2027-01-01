@@ -2444,10 +2444,10 @@
           ${c.demoPreview
             ? `<div class="community-members-action-note">Demo preview · read-only</div>`
             : `<button type="button" class="community-members-action" data-members-mute>
-                 <span><strong>${mutedCommunityIds.includes(c.id) ? "Unmute community" : "Mute community"}</strong><small>${mutedCommunityIds.includes(c.id) ? "Show community posts in your feed again." : "Pause community posts in your feed."}</small></span>
+                 ${icon("mute")}<strong>${mutedCommunityIds.includes(c.id) ? "Unmute community" : "Mute community"}</strong>
                </button>
                ${c.members.includes(uid) && c.ownerUid !== uid ? `<button type="button" class="community-members-action community-members-action-leave" data-members-leave>
-                 <span><strong>Leave community</strong><small>Remove this community from your memberships.</small></span>
+                 ${icon("logout")}<strong>Leave community</strong>
                </button>` : ""}`}
         </div>
         <div class="community-members-list-heading"><strong>Members</strong><span>${c.members.length} member${c.members.length === 1 ? "" : "s"}</span></div>
@@ -3502,6 +3502,8 @@
 
   const ICONS = {
     home: '<path d="M3 11l9-8 9 8M5 10v10h14V10"/>',
+    dashboard: '<rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="5" rx="1"/><rect x="13" y="10" width="8" height="11" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/>',
+    archive: '<path d="M4 4h16v4H4z"/><path d="M5 8v12h14V8M10 12h4"/>',
     back: '<path d="M15 18l-6-6 6-6M9 12h12"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     more: '<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>',
@@ -3514,6 +3516,7 @@
     edit: '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
     users: '<circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6M16 4a4 4 0 010 8M18 15c3 1 4 3 4 6"/>',
+    mute: '<path d="M11 5 6 9H3v6h3l5 4z"/><path d="m16 9 5 6m0-6-5 6"/>',
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',
     heart: '<path d="M12 21C5 16 3 12 3 8.500a4.500 4.500 0 019-1 4.500 4.500 0 019 1c0 3.500-2 7.500-9 12.500z"/>',
     chat: '<path d="M21 12a8 8 0 01-8 8H4l2-3a8 8 0 1115-5z"/>',
@@ -3538,6 +3541,10 @@
     document.body.classList.toggle(
       "dashboard-immersive",
       Boolean(state.currentUser && ["messages", "activity"].includes(state.dashTab))
+    );
+    document.body.classList.toggle(
+      "dashboard-workspace-active",
+      Boolean(state.currentUser && state.activeView === "dashboard")
     );
     if (state.dashTab !== "feed") {
       state.composerOpen = false;
@@ -3708,6 +3715,33 @@
       if (photo) return `<img src="${escapeHtml(photo)}" alt="${escapeHtml(name || "User")}" referrerpolicy="no-referrer" />`;
       return escapeHtml((name || "U").trim().charAt(0).toUpperCase());
     };
+    const sidebarBrand = document.querySelector(".site-header .brand-mark")?.cloneNode(true);
+    if (sidebarBrand) {
+      sidebarBrand.setAttribute("href", "#dashboard");
+      sidebarBrand.setAttribute("aria-label", "ChatLedger Dashboard");
+      sidebarBrand.setAttribute("data-dash-tab", "feed");
+      sidebarBrand.classList.add("dashboard-sidebar-brand");
+      const brandIds = new Map();
+      sidebarBrand.querySelectorAll("[id]").forEach((element) => {
+        const nextId = `dashboard-sidebar-${element.id}`;
+        brandIds.set(element.id, nextId);
+        element.id = nextId;
+      });
+      sidebarBrand.querySelectorAll("[fill], [stroke]").forEach((element) => {
+        ["fill", "stroke"].forEach((attribute) => {
+          let value = element.getAttribute(attribute);
+          if (!value) return;
+          brandIds.forEach((nextId, oldId) => {
+            value = value.replaceAll(`url(#${oldId})`, `url(#${nextId})`);
+          });
+          element.setAttribute(attribute, value);
+        });
+      });
+    }
+    const sidebarBrandHtml = sidebarBrand?.outerHTML ||
+      '<a href="#dashboard" class="brand-mark dashboard-sidebar-brand" data-dash-tab="feed">Chat<em>Ledger</em></a>';
+    const sidebarProfile = state.users[user.uid] || {};
+    const sidebarUsername = sidebarProfile.username || "";
     const renderPostMedia = (post) => {
       const media = Array.isArray(post.media) ? post.media : [];
       if (!media.length) return "";
@@ -4331,32 +4365,62 @@
     container.innerHTML = `
       <div class="container ${state.dashTab === "messages" ? "dashboard-container-messages" : ""} ${state.dashTab === "feed" ? "dashboard-container-home-feed" : ""}">
         <div class="dash-layout ${state.dashTab === "feed" ? "dash-layout-home-feed" : "dash-layout-focused"} ${state.dashTab === "messages" ? "dash-layout-messages" : ""}">
-          <!-- Left Threads Navigation Rail -->
           <aside class="dash-sidebar" aria-label="Dashboard Navigation">
-            <button type="button" class="dash-nav-btn ${state.dashTab === "feed" ? "active" : ""}" data-dash-tab="feed" title="Home" aria-label="Home">
-              <span class="dash-nav-left">${icon("home")}</span>
-              <span class="dash-nav-label">Home</span>
-            </button>
-            <button type="button" class="dash-nav-btn ${state.dashTab === "messages" ? "active" : ""}" data-dash-tab="messages" title="Messages" aria-label="Messages">
-              <span class="dash-nav-left">${icon("chat")}</span>
-              <span class="dash-nav-label">Messages</span>
-              ${unreadMessageCount ? `<span class="dash-nav-count" aria-label="${unreadMessageCount} unread messages">${unreadMessageLabel}</span>` : ""}
-            </button>
-            <button type="button" class="dash-nav-btn" data-compose-nav title="Post" aria-label="Post"><span class="dash-nav-left">${icon("plus")}</span><span class="dash-nav-label">Post</span></button>
-            <button type="button" class="dash-nav-btn ${state.dashTab === "activity" ? "active" : ""}" data-dash-tab="activity" title="Activity" aria-label="Activity">
-              <span class="dash-nav-left">${icon("heart")}</span>
-              <span class="dash-nav-label">Activity</span>
-              ${state.notifications.some((item) => !item.read) || state.followRequests.some((request) => request.read !== true) ? '<span class="dash-nav-dot" aria-label="Unread activity"></span>' : ""}
-            </button>
-            <button type="button" class="dash-nav-btn ${state.dashTab === "profile" ? "active" : ""}" data-dash-tab="profile" title="Profile" aria-label="Profile">
-              <span class="dash-nav-left">${icon("user")}</span>
-              <span class="dash-nav-label">Profile</span>
-            </button>
-            <hr style="border:none; border-top:1px solid var(--border-light); margin:6px 0;" />
-            <button type="button" class="dash-nav-btn dash-sidebar-signout" id="dashSidebarSignOutBtn" title="Sign out" aria-label="Sign out">
-              <span class="dash-nav-left">${icon("logout")}</span>
-              <span class="dash-nav-label">Sign out</span>
-            </button>
+            ${sidebarBrandHtml}
+            <nav class="dash-sidebar-nav" aria-label="Workspace">
+              <button type="button" class="dash-nav-btn ${state.dashTab === "feed" ? "active" : ""}" data-dash-tab="feed" title="Home" aria-label="Home">
+                <span class="dash-nav-left">${icon("home")}</span><span class="dash-nav-label">Home</span>
+              </button>
+              <button type="button" class="dash-nav-btn dash-nav-desktop-only ${state.dashTab === "feed" ? "dashboard-shortcut" : ""}" data-dash-tab="feed" title="Dashboard" aria-label="Dashboard">
+                <span class="dash-nav-left">${icon("dashboard")}</span><span class="dash-nav-label">Dashboard</span>
+              </button>
+              <button type="button" class="dash-nav-btn dash-nav-desktop-only" data-dash-tab="feed" data-dashboard-search title="Search" aria-label="Search">
+                <span class="dash-nav-left">${icon("search")}</span><span class="dash-nav-label">Search</span>
+              </button>
+              <button type="button" class="dash-nav-btn ${state.dashTab === "messages" ? "active" : ""}" data-dash-tab="messages" title="Messages" aria-label="Messages">
+                <span class="dash-nav-left">${icon("chat")}</span><span class="dash-nav-label">Messages</span>
+                ${unreadMessageCount ? `<span class="dash-nav-count" aria-label="${unreadMessageCount} unread messages">${unreadMessageLabel}</span>` : ""}
+              </button>
+              <button type="button" class="dash-nav-btn" data-compose-nav title="Post" aria-label="Post">
+                <span class="dash-nav-left">${icon("plus")}</span><span class="dash-nav-label">Post</span>
+              </button>
+              <button type="button" class="dash-nav-btn ${state.dashTab === "activity" ? "active" : ""}" data-dash-tab="activity" title="Activity" aria-label="Activity">
+                <span class="dash-nav-left">${icon("heart")}</span><span class="dash-nav-label">Activity</span>
+                ${state.notifications.some((item) => !item.read) || state.followRequests.some((request) => request.read !== true) ? '<span class="dash-nav-dot" aria-label="Unread activity"></span>' : ""}
+              </button>
+              <button type="button" class="dash-nav-btn dash-nav-desktop-only ${state.dashTab === "communities" ? "active" : ""}" data-dash-tab="communities" title="Communities" aria-label="Communities">
+                <span class="dash-nav-left">${icon("users")}</span><span class="dash-nav-label">Communities</span>
+              </button>
+              <button type="button" class="dash-nav-btn ${state.dashTab === "profile" ? "active" : ""}" data-dash-tab="profile" title="Profile" aria-label="Profile">
+                <span class="dash-nav-left">${icon("user")}</span><span class="dash-nav-label">Profile</span>
+              </button>
+              <span class="dash-sidebar-divider" aria-hidden="true"></span>
+              <button type="button" class="dash-nav-btn dash-nav-desktop-only ${state.dashTab === "saved" ? "active" : ""}" data-dash-tab="saved" title="Saved posts" aria-label="Saved posts">
+                <span class="dash-nav-left">${icon("bookmark")}</span><span class="dash-nav-label">Saved</span>
+              </button>
+              <button type="button" class="dash-nav-btn dash-nav-desktop-only ${state.dashTab === "liked" ? "active" : ""}" data-dash-tab="liked" title="Liked posts" aria-label="Liked posts">
+                <span class="dash-nav-left">${icon("heart")}</span><span class="dash-nav-label">Liked</span>
+              </button>
+              <button type="button" class="dash-nav-btn dash-nav-desktop-only ${state.dashTab === "archive" ? "active" : ""}" data-dash-tab="archive" title="Archive" aria-label="Archive">
+                <span class="dash-nav-left">${icon("archive")}</span><span class="dash-nav-label">Archive</span>
+              </button>
+              <button type="button" class="dash-nav-btn dash-nav-desktop-only ${state.dashTab === "settings" ? "active" : ""}" data-dash-tab="settings" title="Settings" aria-label="Settings">
+                <span class="dash-nav-left">${icon("sliders")}</span><span class="dash-nav-label">Settings</span>
+              </button>
+            </nav>
+            <div class="dash-sidebar-footer">
+              <button type="button" class="dashboard-sidebar-account" data-sidebar-account title="Open account details">
+                <span class="user-avatar">${renderAvatar(user.displayName || "Member", user.photoURL || "")}</span>
+                <span class="dashboard-sidebar-account-copy"><strong>${escapeHtml(user.displayName || "Member")}</strong><small>${escapeHtml(sidebarUsername ? `@${sidebarUsername}` : user.email || "Account")}</small></span>
+                <span class="dashboard-sidebar-account-more">${icon("more")}</span>
+              </button>
+              <button type="button" class="dashboard-sidebar-new-post" data-compose-nav>
+                <span>${icon("plus")}</span><span>New Post</span>
+              </button>
+              <button type="button" class="dash-nav-btn dash-sidebar-signout" id="dashSidebarSignOutBtn" title="Sign out" aria-label="Sign out">
+                <span class="dash-nav-left">${icon("logout")}</span><span class="dash-nav-label">Sign out</span>
+              </button>
+            </div>
           </aside>
 
           <!-- Center Threads Feed Column -->
@@ -4412,38 +4476,57 @@
             ${suggestedPeopleHtml}
             ${composerHtml}
             <div class="${state.dashTab === "messages" ? "dashboard-message-content" : state.dashTab === "feed" ? "home-feed-posts" : ""}">${state.dashTab === "profile" ? `<div class="prof-head">
-              ${profCover ? `<img src="${escapeHtml(profCover)}" alt="Profile cover" style="width:100%;height:130px;object-fit:cover;border-radius:12px;">` : ""}
-              <div class="account-hero-avatar">${renderAvatar(profName, profPhoto)}</div>
-              <div style="flex:1; min-width:180px;">
-                <strong style="font-size:20px; display:block;">${escapeHtml(profName)}</strong>
-                ${profUsername ? `<span style="font-size:13px;color:var(--ink-muted);">@${escapeHtml(profUsername)}</span>` : ""}
-                ${pu.demoPreview ? `<p class="com-meta">Demo profile · read-only${(pu.mutedUids || []).length || (pu.blockedUids || []).length || (pu.mutedCommunityIds || []).length ? ` · ${(pu.mutedUids || []).length} muted users · ${(pu.blockedUids || []).length} blocked · ${(pu.mutedCommunityIds || []).length} muted communities in sample` : ""}</p>` : ""}
-                ${profBio ? `<p style="margin:7px 0;color:var(--ink-secondary);">${escapeHtml(profBio)}</p>` : ""}
-                ${pu.profileStatus ? `<p class="profile-status">${escapeHtml(pu.profileStatus)}</p>` : ""}
-                ${profWebsite || profLocation ? `<div style="font-size:12px;color:var(--ink-muted);">${profLocation ? `${escapeHtml(profLocation)} ` : ""}${profWebsite ? `<a href="${escapeHtml(profWebsite)}" target="_blank" rel="noopener noreferrer">${escapeHtml(profWebsite)}</a>` : ""}</div>` : ""}
-                <div class="prof-stats"><div><b>${profilePosts.length}</b><span>Posts</span></div><button type="button" class="profile-stat-button" data-profile-users="followers"><b>${followers.length}</b><span>Followers</span></button><button type="button" class="profile-stat-button" data-profile-users="following"><b>${following.length}</b><span>Following</span></button><div><b>${profileReplies.reduce((sum, post) => sum + post.comments.filter((comment) => comment.authorUid === profileUid).length, 0)}</b><span>Replies</span></div>${isOwnProfile ? `<div><b>${totalLikesReceived}</b><span>Likes received</span></div>` : ""}</div>
+              ${profCover ? `<img class="prof-cover" src="${escapeHtml(profCover)}" alt="Profile cover">` : ""}
+              <div class="prof-hero">
+                <div class="prof-identity">
+                  <strong class="prof-name">${escapeHtml(profName)}</strong>
+                  ${profUsername ? `<span class="prof-username">@${escapeHtml(profUsername)}</span>` : ""}
+                  ${pu.demoPreview ? `<p class="com-meta">Demo profile · read-only${(pu.mutedUids || []).length || (pu.blockedUids || []).length || (pu.mutedCommunityIds || []).length ? ` · ${(pu.mutedUids || []).length} muted users · ${(pu.blockedUids || []).length} blocked · ${(pu.mutedCommunityIds || []).length} muted communities in sample` : ""}</p>` : ""}
+                  ${profBio ? `<p class="prof-bio">${escapeHtml(profBio)}</p>` : ""}
+                  ${pu.profileStatus ? `<p class="profile-status">${escapeHtml(pu.profileStatus)}</p>` : ""}
+                  ${profWebsite || profLocation ? `<div class="prof-meta">${profLocation ? `<span>${escapeHtml(profLocation)}</span>` : ""}${profWebsite ? `<a href="${escapeHtml(profWebsite)}" target="_blank" rel="noopener noreferrer">${escapeHtml(profWebsite)}</a>` : ""}</div>` : ""}
+                  ${!isOwnProfile ? `<div class="prof-actions">
+                    <button type="button" class="btn btn-ghost btn-sm" data-about-profile="${escapeHtml(profileUid)}">About</button>
+                    ${pu.demoPreview ? "" : `<button type="button" class="btn btn-secondary btn-sm" data-profile-controls="${escapeHtml(profileUid)}">More</button>`}
+                    <button type="button" class="btn ${iFollow ? "btn-secondary" : "btn-primary"} btn-sm" data-follow="${escapeHtml(profileUid)}" ${pu.demoPreview || blockedUids.includes(profileUid) || (pu.blockedUids || []).includes(user.uid) ? "disabled" : ""}>${pu.demoPreview ? "Demo" : blockedUids.includes(profileUid) ? "Blocked" : iFollow ? "Unfollow" : state.followRequested ? "Requested" : "Follow"}</button>
+                    <button type="button" class="btn btn-secondary btn-sm" data-message-user="${escapeHtml(profileUid)}" ${pu.demoPreview || blockedUids.includes(profileUid) || (pu.blockedUids || []).includes(user.uid) ? "disabled" : ""}>${icon("chat")} Message</button>
+                  </div>` : ""}
+                </div>
+                <div class="prof-side">
+                  <div class="account-hero-avatar profile-hero-avatar">${renderAvatar(profName, profPhoto)}</div>
+                  ${isOwnProfile ? `<button type="button" class="btn btn-secondary btn-sm profile-edit-button" id="editProfileBtn">Edit profile</button>` : ""}
+                </div>
               </div>
-              ${isOwnProfile ? `<button type="button" class="btn btn-secondary btn-sm" id="editProfileBtn">Edit profile</button><button type="button" class="btn btn-secondary btn-sm" data-dash-tab="settings" title="Settings" aria-label="Settings">${icon("sliders")}</button>` : `<button type="button" class="btn btn-ghost btn-sm" data-about-profile="${escapeHtml(profileUid)}">About</button>${pu.demoPreview ? "" : `<button type="button" class="btn btn-secondary btn-sm" data-profile-controls="${escapeHtml(profileUid)}">More</button>`}<button type="button" class="btn ${iFollow ? "btn-secondary" : "btn-primary"} btn-sm" data-follow="${escapeHtml(profileUid)}" ${pu.demoPreview || blockedUids.includes(profileUid) || (pu.blockedUids || []).includes(user.uid) ? "disabled" : ""}>${pu.demoPreview ? "Demo" : blockedUids.includes(profileUid) ? "Blocked" : iFollow ? "Unfollow" : state.followRequested ? "Requested" : "Follow"}</button><button type="button" class="btn btn-secondary btn-sm" data-message-user="${escapeHtml(profileUid)}" ${pu.demoPreview || blockedUids.includes(profileUid) || (pu.blockedUids || []).includes(user.uid) ? "disabled" : ""}>${icon("chat")} Message</button>`}
-            </div>            <div class="underline-tab-bar profile-tabs" style="--profile-tab-offset:${["posts", "replies", "media", "reposts"].indexOf(state.profileTab) * 25}%" role="tablist">${["posts", "replies", "media", "reposts"].map((tab) => `<button type="button" class="profile-tab ${state.profileTab === tab ? "active" : ""}" role="tab" aria-selected="${state.profileTab === tab}" data-profile-tab="${tab}">${tab.charAt(0).toUpperCase() + tab.slice(1)}</button>`).join("")}</div>` : ""}${messageHtml || activityHtml || settingsHtml || (state.dashTab === "profile" ? `<div class="profile-tab-content">${feedBodyHtml}</div>` : feedBodyHtml)}            </div>
+              <div class="prof-stats">
+                <div><b>${profilePosts.length}</b><span>Posts</span></div>
+                <button type="button" class="profile-stat-button" data-profile-users="followers"><b>${followers.length}</b><span>Followers</span></button>
+                <button type="button" class="profile-stat-button" data-profile-users="following"><b>${following.length}</b><span>Following</span></button>
+                <div><b>${profileReplies.reduce((sum, post) => sum + post.comments.filter((comment) => comment.authorUid === profileUid).length, 0)}</b><span>Replies</span></div>
+                ${isOwnProfile ? `<div><b>${totalLikesReceived}</b><span>Likes received</span></div>` : ""}
+              </div>
+            </div><div class="underline-tab-bar profile-tabs" style="--profile-tab-offset:${["posts", "replies", "media", "reposts"].indexOf(state.profileTab) * 25}%" role="tablist">${["posts", "replies", "media", "reposts"].map((tab) => `<button type="button" class="profile-tab ${state.profileTab === tab ? "active" : ""}" role="tab" aria-selected="${state.profileTab === tab}" data-profile-tab="${tab}">${tab.charAt(0).toUpperCase() + tab.slice(1)}</button>`).join("")}</div>` : ""}${messageHtml || activityHtml || settingsHtml || (state.dashTab === "profile" ? `<div class="profile-tab-content">${feedBodyHtml}</div>` : feedBodyHtml)}            </div>
             ${state.dashTab === "feed" && state.feedHasMore
               ? `<div class="feed-load-more home-feed-load-more"><button type="button" class="btn btn-secondary btn-sm" data-load-more-posts ${state.feedLoadingMore ? "disabled" : ""}>${state.feedLoadingMore ? "Loading…" : "Load older posts"}</button></div>`
               : ""}
           </div>
 
           ${state.dashTab === "feed" ? `
-            <aside class="dash-aside">
-              <div class="dash-widget">
-                <span class="section-kicker" style="margin-bottom:8px;">Most Saved &amp; Liked</span>
-                <div style="display:flex; flex-direction:column; gap:10px;">
-                  ${topSaved.map((tp) => `
-                    <button type="button" data-jump-post="${escapeHtml(tp.id)}" style="text-align:left; background:var(--bg-elevated); border:1px solid var(--border-light); border-radius:10px; padding:10px;">
-                      <div style="font-size:12px; font-weight:700; color:var(--ink-primary); margin-bottom:3px;">${escapeHtml(tp.authorName)}</div>
-                      <div style="font-size:12px; color:var(--ink-secondary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml((tp.content || "").replace(/[*_`>#~]/g, ""))}</div>
-                      <div style="font-size:11px; color:var(--ink-muted); margin-top:4px;">${icon("heart")} ${(tp.likes || []).length} · ${icon("chat")} ${(tp.comments || []).length} · ${icon("bookmark")} ${(tp.saves || []).length}</div>
-                    </button>
-                  `).join("")}
+            <aside class="dash-aside" aria-label="Feed highlights">
+              <section class="dash-widget dash-saved-widget">
+                <div class="dash-saved-heading">
+                  <div><span class="section-kicker">Community highlights</span><h3>Most Saved &amp; Liked</h3></div>
+                  <span class="dash-saved-count">${topSaved.length}</span>
                 </div>
-              </div>
+                <div class="dash-saved-list">
+                  ${topSaved.length ? topSaved.map((tp) => `
+                    <button type="button" class="dash-saved-post" data-jump-post="${escapeHtml(tp.id)}" aria-label="Jump to ${escapeHtml(tp.authorName)}’s post">
+                      <strong>${escapeHtml(tp.authorName)}</strong>
+                      <span>${escapeHtml((tp.content || "").replace(/[*_`>#~]/g, ""))}</span>
+                      <small><span>${icon("heart")} ${(tp.likes || []).length}</span><span>${icon("chat")} ${(tp.comments || []).length}</span><span>${icon("bookmark")} ${(tp.saves || []).length}</span></small>
+                    </button>
+                  `).join("") : `<p class="dash-saved-empty">Posts will appear here as the community gets active.</p>`}
+                </div>
+              </section>
             </aside>` : ""}
         </div>
       </div>
@@ -4968,6 +5051,7 @@
         state.profileUid = null;
         state.editing = null;
         state.dashTab = btn.dataset.dashTab;
+        if (btn.hasAttribute("data-dashboard-search")) state.searchMode = "posts";
         if (state.dashTab === "feed") {
           setFeedChromeHidden(false);
           previousDashboardScrollY = window.scrollY;
@@ -4983,8 +5067,14 @@
         }
         syncPostSubscriptions();
         renderDashboard();
+        if (btn.hasAttribute("data-dashboard-search")) {
+          window.setTimeout(() => document.getElementById("dashSearchInput")?.focus(), 0);
+        }
       });
     });
+    container.querySelectorAll("[data-sidebar-account]").forEach((button) =>
+      button.addEventListener("click", openAccountDetailsModal)
+    );
     container.querySelectorAll("[data-community-back]").forEach((button) => {
       button.addEventListener("click", () => {
         openCommunity(null);
