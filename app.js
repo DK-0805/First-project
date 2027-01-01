@@ -3502,7 +3502,7 @@
 
   const ICONS = {
     home: '<path d="M3 11l9-8 9 8M5 10v10h14V10"/>',
-    dashboard: '<rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="5" rx="1"/><rect x="13" y="10" width="8" height="11" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/>',
+    addBox: '<rect x="3" y="3" width="18" height="18" rx="4"/><path d="M12 8v8M8 12h8"/>',
     archive: '<path d="M4 4h16v4H4z"/><path d="M5 8v12h14V8M10 12h4"/>',
     back: '<path d="M15 18l-6-6 6-6M9 12h12"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
@@ -4371,9 +4371,6 @@
               <button type="button" class="dash-nav-btn ${state.dashTab === "feed" ? "active" : ""}" data-dash-tab="feed" title="Home" aria-label="Home">
                 <span class="dash-nav-left">${icon("home")}</span><span class="dash-nav-label">Home</span>
               </button>
-              <button type="button" class="dash-nav-btn dash-nav-desktop-only ${state.dashTab === "feed" ? "dashboard-shortcut" : ""}" data-dash-tab="feed" title="Dashboard" aria-label="Dashboard">
-                <span class="dash-nav-left">${icon("dashboard")}</span><span class="dash-nav-label">Dashboard</span>
-              </button>
               <button type="button" class="dash-nav-btn dash-nav-desktop-only" data-dash-tab="feed" data-dashboard-search title="Search" aria-label="Search">
                 <span class="dash-nav-left">${icon("search")}</span><span class="dash-nav-label">Search</span>
               </button>
@@ -4381,7 +4378,7 @@
                 <span class="dash-nav-left">${icon("chat")}</span><span class="dash-nav-label">Messages</span>
                 ${unreadMessageCount ? `<span class="dash-nav-count" aria-label="${unreadMessageCount} unread messages">${unreadMessageLabel}</span>` : ""}
               </button>
-              <button type="button" class="dash-nav-btn" data-compose-nav title="Post" aria-label="Post">
+              <button type="button" class="dash-nav-btn dash-nav-post-shortcut" data-compose-nav title="Post" aria-label="Post">
                 <span class="dash-nav-left">${icon("plus")}</span><span class="dash-nav-label">Post</span>
               </button>
               <button type="button" class="dash-nav-btn ${state.dashTab === "activity" ? "active" : ""}" data-dash-tab="activity" title="Activity" aria-label="Activity">
@@ -4425,35 +4422,37 @@
 
           <!-- Center Threads Feed Column -->
           <div class="dash-center-shell ${state.dashTab === "feed" ? "dash-center-shell-home-feed" : ""}">
-            ${state.dashTab === "feed" && !activeCommunity ? "" : `<div class="dash-feed-header${activeCommunity ? " community-feed-header" : ""}">
-              <div class="${activeCommunity ? "community-feed-heading" : ""}">
-                ${activeCommunity ? `<button type="button" class="community-back-button" data-community-back aria-label="Back to communities" title="Back to communities">${icon("back")}</button>` : ""}
-                <h2>${escapeHtml(activeCommunity?.name || meta.title)}</h2>
-                ${activeCommunity?.description
-                  ? `<p class="community-tagline">${escapeHtml(activeCommunity.description)}</p>`
-                  : !activeCommunity
-                    ? `<p>${escapeHtml(meta.desc)}</p>`
-                    : ""}
-              </div>
-              ${activeCommunity ? `<div class="community-header-actions">
-                ${!activeCommunity.members.includes(user.uid) && !activeCommunity.demoPreview
-                  ? `<button type="button" class="btn btn-primary btn-sm" data-com="join" data-id="${escapeHtml(activeCommunity.id)}">Join community</button>`
-                  : ""}
-                ${activeCommunity.members.includes(user.uid) && !activeCommunity.demoPreview
-                  ? `<button type="button" class="btn btn-primary btn-sm" data-compose-community aria-label="Start a thread">Start a thread</button>`
-                  : ""}
-                <button type="button" class="btn btn-secondary btn-sm" data-members="${escapeHtml(activeCommunity.id)}" aria-label="About community" title="About community">${icon("info")} About community</button>
-                ${activeCommunity.demoPreview
-                  ? `<span class="com-meta">Demo preview · read-only</span>`
-                  : `<details class="community-overflow-menu">
-                  <summary class="community-overflow-trigger" aria-label="Community options" title="Community options">${icon("more")}</summary>
-                  <div class="community-overflow-actions" role="group" aria-label="Community options">
-                    ${activeCommunity.members.includes(user.uid) && activeCommunity.ownerUid !== user.uid ? `<button type="button" data-com="leave" data-id="${escapeHtml(activeCommunity.id)}">Leave community</button>` : ""}
-                    <button type="button" data-mute-community="${escapeHtml(activeCommunity.id)}">${mutedCommunityIds.includes(activeCommunity.id) ? "Unmute community" : "Mute community"}</button>
-                    ${activeCommunity.members.includes(user.uid) && (activeCommunity.ownerUid === user.uid || activeCommunityAdmins.includes(user.uid)) ? `<button type="button" data-community-settings="${escapeHtml(activeCommunity.id)}">Community settings</button>` : ""}
+            ${state.dashTab === "feed" && !activeCommunity ? "" : activeCommunity ? `
+              <div class="dash-feed-header community-feed-header">
+                <div class="community-header-topline">
+                  <button type="button" class="community-back-button" data-community-back aria-label="Back to communities" title="Back to communities">${icon("back")}</button>
+                  <div class="community-header-actions">
+                    ${!activeCommunity.members.includes(user.uid) && !activeCommunity.demoPreview
+                      ? `<button type="button" class="btn btn-primary btn-sm" data-com="join" data-id="${escapeHtml(activeCommunity.id)}">Join community</button>`
+                      : ""}
+                    <details class="community-overflow-menu">
+                      <summary class="community-overflow-trigger" aria-label="Community options" title="Community options">${icon("more")}</summary>
+                      <div class="community-overflow-actions" role="group" aria-label="Community options">
+                        <button type="button" data-members="${escapeHtml(activeCommunity.id)}">About community</button>
+                        ${activeCommunity.demoPreview
+                          ? `<button type="button" disabled>Demo preview · read-only</button>`
+                          : `${activeCommunity.members.includes(user.uid) && activeCommunity.ownerUid !== user.uid ? `<button type="button" data-com="leave" data-id="${escapeHtml(activeCommunity.id)}">Leave community</button>` : ""}
+                            <button type="button" data-mute-community="${escapeHtml(activeCommunity.id)}">${mutedCommunityIds.includes(activeCommunity.id) ? "Unmute community" : "Mute community"}</button>
+                            ${activeCommunity.members.includes(user.uid) && (activeCommunity.ownerUid === user.uid || activeCommunityAdmins.includes(user.uid)) ? `<button type="button" data-community-settings="${escapeHtml(activeCommunity.id)}">Community settings</button>` : ""}`}
+                      </div>
+                    </details>
                   </div>
-                </details>`}
-              </div>` : ""}
+                </div>
+                <div class="community-feed-heading">
+                  <h2>${escapeHtml(activeCommunity.name)}</h2>
+                  ${activeCommunity.description ? `<p class="community-tagline">${escapeHtml(activeCommunity.description)}</p>` : ""}
+                </div>
+              </div>
+            ` : `<div class="dash-feed-header">
+              <div>
+                <h2>${escapeHtml(meta.title)}</h2>
+                <p>${escapeHtml(meta.desc)}</p>
+              </div>
             </div>`}
             ${state.dashTab !== "profile" && state.dashTab !== "communities" && state.dashTab !== "activity" && state.dashTab !== "settings" && state.dashTab !== "messages" ? `
               <div class="dash-search-bar">
@@ -4530,7 +4529,8 @@
             </aside>` : ""}
         </div>
       </div>
-      ${state.dashTab === "feed" ? `<button type="button" class="feed-compose-fab" data-compose-nav aria-label="Create a post" title="Create a post">${icon("plus")}</button>` : ""}
+      ${state.dashTab === "feed" && !activeCommunity ? `<button type="button" class="feed-compose-fab" data-compose-nav aria-label="Create a post" title="Create a post">${icon("plus")}</button>` : ""}
+      ${state.dashTab === "feed" && activeCommunity?.members.includes(user.uid) && !activeCommunity.demoPreview ? `<button type="button" class="community-compose-fab" data-compose-community aria-label="Start a thread" title="Start a thread">${icon("addBox")}</button>` : ""}
       ${profileEditorHtml}
     `;
 
