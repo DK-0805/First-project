@@ -66,6 +66,10 @@
     sendingMessage: false,
     showNewMessage: false,
     newMessageQuery: "",
+    newMessageMode: "direct",
+    selectedNewMessageUids: [],
+    newGroupName: "",
+    creatingGroup: false,
     feedMode: "forYou",
     composerOpen: false,
     composerText: "",
@@ -2085,6 +2089,37 @@
     });
     document.body.appendChild(overlay);
   }
+  function getConversationPresentation(conversation, viewerUid) {
+    const participants = Array.isArray(conversation?.participants)
+      ? conversation.participants
+      : [];
+    const otherUids = participants.filter((uid) => uid !== viewerUid);
+    const isGroup = participants.length > 2;
+    const firstUid = otherUids[0] || "";
+    const firstPerson = state.people.find((item) => item.uid === firstUid) ||
+      state.users[firstUid] || {};
+    const memberNames = otherUids.map((uid) => {
+      const person = state.people.find((item) => item.uid === uid) ||
+        state.users[uid] || {};
+      return conversation.participantNames?.[uid] || person.displayName || "Member";
+    });
+    return {
+      uid: isGroup ? "" : firstUid,
+      isGroup,
+      otherUids,
+      displayName: isGroup
+        ? conversation.groupName || memberNames.join(", ") || "Group chat"
+        : conversation.participantNames?.[firstUid] ||
+          firstPerson.displayName ||
+          "Member",
+      photoURL: isGroup
+        ? ""
+        : conversation.participantPhotos?.[firstUid] ||
+          firstPerson.photoURL ||
+          ""
+    };
+  }
+
   function selectConversation(conversationId) {
     if (!conversationId || !window.CHATLEDGER_FIRESTORE) return;
     if (conversationMessagesUnsubscribe) conversationMessagesUnsubscribe();
@@ -2093,13 +2128,10 @@
     state.messageThreadScrollToBottom = true;
     const activeConversation = state.conversations.find((item) => item.id === conversationId);
     if (activeConversation) {
-      const otherUid = (activeConversation.participants || []).find((participant) => participant !== state.currentUser.uid);
-      const person = state.people.find((item) => item.uid === otherUid) || state.users[otherUid] || {};
-      state.activeConversationUser = {
-        uid: otherUid,
-        displayName: activeConversation.participantNames?.[otherUid] || person.displayName || "Member",
-        photoURL: activeConversation.participantPhotos?.[otherUid] || person.photoURL || ""
-      };
+      state.activeConversationUser = getConversationPresentation(
+        activeConversation,
+        state.currentUser.uid
+      );
     }
     state.conversationMessages = [];
     state.messageDraft = "";
@@ -2185,6 +2217,78 @@
     if (!user || !bridge || !bridge.createOrGetConversation) {
       showToast("Sign in to start a conversation.");
       return;
+    }
+
+    async function createGroupConversation() {
+      const user = state.currentUser;
+      const bridge = window.CHATLEDGER_FIRESTORE;
+      const selectedUids = [...new Set(state.selectedNewMessageUids)]
+        .filter((uid) => uid && uid !== user?.uid);
+      const groupName = state.newGroupName.trim();
+      if (!user || !bridge?.createGroupConversation) {
+        showToast("Group chats are unavailable right now.");
+        return;
+      }
+      if (state.creatingGroup) return;
+      if (!groupName || groupName.length > 60 ||
+          selectedUids.length < 2 || selectedUids.length > 19) {
+        showToast("Add a group name and choose 2 to 19 people.");
+        return;
+      }
+      const ownControls = state.users[user.uid] || {};
+      const members = [];
+      for (const uid of selectedUids) {
+        const profile = state.people.find((person) => person.uid === uid) ||
+          (state.users[uid] ? { uid, ...state.users[uid] } : null);
+        if (!profile || profile.demoPreview) {
+          showToast("One or more selected profiles are unavailable.");
+          return;
+        }
+        const controls = state.users[uid] || profile;
+        if ((ownControls.blockedUids || []).includes(uid) ||
+            (controls.blockedUids || []).includes(user.uid)) {
+          showToast("Remove blocked members before creating the group.");
+          return;
+        }
+        members.push({
+          uid,
+          displayName: profile.displayName || "Member",
+          photoURL: profile.photoURL || ""
+        });
+      }
+      try {
+        state.creatingGroup = true;
+        renderDashboard();
+        const currentProfile = state.users[user.uid] || {};
+        const conversationId = await bridge.createGroupConversation(
+          {
+            uid: user.uid,
+            displayName: currentProfile.displayName || user.displayName || "Member",
+            photoURL: currentProfile.photoURL || user.photoURL || ""
+          },
+          members,
+          groupName
+        );
+        state.activeConversationUser = {
+          uid: "",
+          isGroup: true,
+          otherUids: [user.uid, ...selectedUids],
+          displayName: groupName,
+          photoURL: ""
+        };
+        state.showNewMessage = false;
+        state.newMessageMode = "direct";
+        state.newMessageQuery = "";
+        state.selectedNewMessageUids = [];
+        state.newGroupName = "";
+        state.creatingGroup = false;
+        selectConversation(conversationId);
+      } catch (err) {
+        state.creatingGroup = false;
+        console.error("[ChatLedger] Could not create group conversation:", err);
+        showToast("Could not create group chat: " + ((err && (err.code || err.message)) || "error"));
+        if (state.activeView === "dashboard") renderDashboard();
+      }
     }
     const ownControls = state.users[user.uid] || {};
     const targetControls = state.users[uid] || {};
@@ -3431,6 +3535,10 @@
   function renderDashboard() {
     const container = document.getElementById("dashboardView");
     if (!container) return;
+    document.body.classList.toggle(
+      "dashboard-immersive",
+      Boolean(state.currentUser && ["messages", "activity"].includes(state.dashTab))
+    );
     if (state.dashTab !== "feed") {
       state.composerOpen = false;
       setFeedChromeHidden(false);
@@ -3789,15 +3897,23 @@
       </section>` : "";
     const inboxSearchQuery = state.messageQuery.trim().toLowerCase();
     const messageConversations = state.conversations.filter((conversation) => {
-      const otherUid = (conversation.participants || []).find((participant) => participant !== user.uid) || "";
-      const person = state.people.find((item) => item.uid === otherUid) || state.users[otherUid] || {};
-      const name = conversation.participantNames?.[otherUid] || person.displayName || "Member";
-      const searchableText = `${name} ${person.username || ""} ${conversation.lastMessageText || ""}`.toLowerCase();
+      const presentation = getConversationPresentation(conversation, user.uid);
+      const person = state.people.find((item) => item.uid === presentation.uid) ||
+        state.users[presentation.uid] || {};
+      const memberNames = presentation.otherUids.map((uid) =>
+        conversation.participantNames?.[uid] ||
+        state.people.find((item) => item.uid === uid)?.displayName ||
+        state.users[uid]?.displayName ||
+        "Member"
+      ).join(" ");
+      const searchableText = `${presentation.displayName} ${memberNames} ${person.username || ""} ${conversation.lastMessageText || ""}`.toLowerCase();
       if (inboxSearchQuery && !searchableText.includes(inboxSearchQuery)) return false;
       const unread = Number(conversation.unreadCounts?.[user.uid] || 0) > 0;
-      if (blockedUids.includes(otherUid) ||
-          (state.users[otherUid]?.blockedUids || []).includes(user.uid)) return false;
-      const isRequest = restrictedUids.includes(otherUid);
+      if (!presentation.isGroup &&
+          (blockedUids.includes(presentation.uid) ||
+           (state.users[presentation.uid]?.blockedUids || []).includes(user.uid))) return false;
+      const isRequest = !presentation.isGroup &&
+        restrictedUids.includes(presentation.uid);
       if (state.messageFilter === "requests") return isRequest;
       if (isRequest) return false;
       if (state.messageFilter === "unread") return unread;
@@ -3812,23 +3928,24 @@
       (conversation) => conversation.id === state.activeConversationId
     );
     if (activeConversation) {
-      const otherUid = (activeConversation.participants || []).find((participant) => participant !== user.uid);
-      const person = state.people.find((item) => item.uid === otherUid) || state.users[otherUid] || {};
-      state.activeConversationUser = {
-       uid: otherUid,
-       displayName: activeConversation.participantNames?.[otherUid] || person.displayName || "Member",
-       photoURL: activeConversation.participantPhotos?.[otherUid] || person.photoURL || ""
-      };
+      state.activeConversationUser = getConversationPresentation(
+        activeConversation,
+        user.uid
+      );
     }
     const activePerson = state.activeConversationUser;
     const messageSearchQuery = state.newMessageQuery.trim().toLowerCase();
     const newMessagePeople = state.people.filter((person) =>
       !person.demoPreview &&
       person.uid !== user.uid &&
+      !(state.users[user.uid]?.blockedUids || []).includes(person.uid) &&
+      !(state.users[person.uid]?.blockedUids || []).includes(user.uid) &&
       `${person.displayName || ""} ${person.username || ""}`.toLowerCase().includes(messageSearchQuery)
     );
+    const selectedNewMessageUids = new Set(state.selectedNewMessageUids);
+    const matchingGroupPeople = newMessagePeople;
     const messageHtml = state.dashTab === "messages" ? `
-      <section class="messages-workspace ${activePerson ? "has-active-thread" : ""}" aria-label="Direct messages">
+      <section class="messages-workspace ${activePerson ? "has-active-thread" : ""}" aria-label="Messages">
        <aside class="messages-inbox">
          <div class="messages-inbox-heading">
            <h3>Messages ${unreadMessageCount ? `<span class="message-inbox-total-badge" aria-label="${unreadMessageCount} unread messages">${unreadMessageLabel}</span>` : ""}</h3>
@@ -3849,16 +3966,19 @@
          </div>
          <div class="message-inbox-list">
            ${messageConversations.length ? messageConversations.map((conversation) => {
-             const otherUid = (conversation.participants || []).find((participant) => participant !== user.uid) || "";
-             const person = state.people.find((item) => item.uid === otherUid) || state.users[otherUid] || {};
-             const name = conversation.participantNames?.[otherUid] || person.displayName || "Member";
-             const photo = conversation.participantPhotos?.[otherUid] || person.photoURL || "";
+             const presentation = getConversationPresentation(conversation, user.uid);
+             const { displayName: name, photoURL: photo, isGroup } = presentation;
              const unread = Number(conversation.unreadCounts?.[user.uid] || 0);
+             const lastSenderName = conversation.participantNames?.[conversation.lastSenderUid] ||
+               state.people.find((person) => person.uid === conversation.lastSenderUid)?.displayName ||
+               "Member";
              const preview = conversation.lastMessageText
-               ? `${conversation.lastSenderUid === user.uid ? "You: " : ""}${conversation.lastMessageText}`
+               ? `${conversation.lastSenderUid === user.uid ? "You: " : isGroup ? `${lastSenderName}: ` : ""}${conversation.lastMessageText}`
                : "Start a conversation";
              return `<button type="button" class="message-inbox-row ${state.activeConversationId === conversation.id ? "active" : ""} ${unread ? "unread" : ""}" data-open-conversation="${escapeHtml(conversation.id)}">
-               <span class="user-avatar">${renderAvatar(name, photo)}</span>
+               ${isGroup
+                 ? `<span class="user-avatar message-group-avatar">${icon("users")}</span>`
+                 : `<span class="user-avatar">${renderAvatar(name, photo)}</span>`}
                <span class="message-inbox-copy">
                  <strong>${escapeHtml(name)}</strong>
                  <small><span class="message-inbox-preview">${conversation.demoPreview ? "Demo preview · " : ""}${escapeHtml(preview)}</span>${conversation.lastMessageAtMs ? `<time>${formatRelativeTime(conversation.lastMessageAtMs)}</time>` : ""}</small>
@@ -3874,21 +3994,29 @@
          ${activePerson ? `
            <header class="message-thread-header">
              <button type="button" class="message-back-inbox btn btn-ghost btn-sm" data-message-inbox-back aria-label="Back to inbox">${icon("back")} Inbox</button>
-             <button type="button" class="user-avatar clickable" data-open-profile="${escapeHtml(activePerson.uid)}">${renderAvatar(activePerson.displayName, activePerson.photoURL)}</button>
-             <div><strong>${escapeHtml(activePerson.displayName || "Member")}</strong><small>${activeConversation?.demoPreview ? "Demo preview · read-only" : "Private conversation"}</small></div>
+             ${activePerson.isGroup
+               ? `<span class="user-avatar message-group-avatar">${icon("users")}</span>`
+               : `<button type="button" class="user-avatar clickable" data-open-profile="${escapeHtml(activePerson.uid)}">${renderAvatar(activePerson.displayName, activePerson.photoURL)}</button>`}
+             <div><strong>${escapeHtml(activePerson.displayName || "Member")}</strong><small>${activeConversation?.demoPreview ? "Demo preview · read-only" : activePerson.isGroup ? `${activeConversation?.participants?.length || activePerson.otherUids.length + 1} members` : "Private conversation"}</small></div>
            </header>
            <div class="message-thread-list" id="messageThreadList">
              ${state.conversationMessages.length ? state.conversationMessages.map((message) => {
                const mine = message.senderUid === user.uid;
-               const recipientUid = (activeConversation?.participants || []).find((participant) => participant !== user.uid);
-               const readAt = Number(activeConversation?.lastReadAtMs?.[recipientUid] || 0);
-               const isRead = mine && readAt >= Number(message.createdAtMs || 0);
+               const recipientUids = (activeConversation?.participants || [])
+                 .filter((participant) => participant !== user.uid);
+               const isRead = mine &&
+                 recipientUids.length > 0 &&
+                 recipientUids.every((recipientUid) =>
+                   Number(activeConversation?.unreadCounts?.[recipientUid] || 0) === 0 &&
+                   Number(activeConversation?.lastReadAtMs?.[recipientUid] || 0) >=
+                   Number(message.createdAtMs || 0)
+                 );
                const editing = state.editingMessageId === message.id;
                return `<div class="message-bubble-row ${mine ? "mine" : ""}">
                  <div class="message-bubble">
                    ${editing
                      ? `<div class="message-edit-box"><textarea class="edit-box" data-message-edit-input maxlength="2000" rows="3">${escapeHtml(state.editingMessageText)}</textarea><div class="message-edit-actions"><button type="button" class="btn btn-ghost btn-sm" data-message-edit-cancel>Cancel</button><button type="button" class="btn btn-primary btn-sm" data-message-edit-save="${escapeHtml(message.id)}">Save</button></div></div>`
-                     : `<div class="message-bubble-content">
+                     : `${activePerson.isGroup && !mine ? `<small class="message-group-sender">${escapeHtml(message.senderName || "Member")}</small>` : ""}<div class="message-bubble-content">
                          <div class="message-bubble-text">${formatPostHtml(message.text || "")}</div>
                          ${mine && !activeConversation?.demoPreview ? `<button type="button" class="message-edit-button" data-message-edit="${escapeHtml(message.id)}" data-message-text="${escapeHtml(message.text || "")}" aria-label="Edit message" title="Edit message">${icon("edit")}</button>` : ""}
                          <small class="message-bubble-meta">
@@ -3907,20 +4035,32 @@
              <textarea id="messageComposerInput" maxlength="2000" rows="1" placeholder="Write a message..." required>${escapeHtml(state.messageDraft)}</textarea>
              <button type="submit" class="btn btn-primary btn-sm" aria-label="Send message" ${state.sendingMessage ? "disabled" : ""}>${icon("share")} Send</button>
            </form>`}
-         ` : `<div class="message-thread-placeholder"><span>${icon("chat")}</span><h3>Your conversations</h3><p>Select a chat or start a new one. Messages are private between the two participants.</p><button type="button" class="btn btn-primary btn-sm" data-new-message>New message</button></div>`}
+         ` : `<div class="message-thread-placeholder"><span>${icon("chat")}</span><h3>Your conversations</h3><p>Select a chat or start a new one. Messages are private to the conversation participants.</p><button type="button" class="btn btn-primary btn-sm" data-new-message>New message</button></div>`}
        </section>
       </section>
       ${state.showNewMessage ? `
        <div class="ovl" id="newMessageOverlay" role="dialog" aria-modal="true" aria-label="New message">
          <section class="ovl-card new-message-card">
-           <div class="new-message-heading"><h3>New message</h3><button type="button" class="btn btn-ghost btn-sm" data-close-new-message>Close</button></div>
+           <div class="new-message-heading"><h3>${state.newMessageMode === "group" ? "New group chat" : "New message"}</h3><button type="button" class="btn btn-ghost btn-sm" data-close-new-message>Close</button></div>
+           <div class="new-message-mode" role="group" aria-label="Conversation type">
+             <button type="button" class="${state.newMessageMode === "direct" ? "active" : ""}" data-new-message-mode="direct">Direct</button>
+             <button type="button" class="${state.newMessageMode === "group" ? "active" : ""}" data-new-message-mode="group">Group</button>
+           </div>
+           ${state.newMessageMode === "group" ? `<input id="newGroupName" class="field-input" type="text" maxlength="60" value="${escapeHtml(state.newGroupName)}" placeholder="Group name">` : ""}
            <input id="newMessageSearch" class="field-input" type="search" value="${escapeHtml(state.newMessageQuery)}" placeholder="Search people by name or username">
            <div class="new-message-people">
-             ${newMessagePeople.length ? newMessagePeople.map((person) => `<button type="button" class="people-result" data-start-message="${escapeHtml(person.uid)}">
+             ${matchingGroupPeople.length ? matchingGroupPeople.map((person) => state.newMessageMode === "group"
+               ? `<button type="button" class="people-result ${selectedNewMessageUids.has(person.uid) ? "selected" : ""}" data-toggle-group-member="${escapeHtml(person.uid)}" aria-pressed="${selectedNewMessageUids.has(person.uid)}">
+                 <span class="user-avatar">${renderAvatar(person.displayName || "Member", person.photoURL || "")}</span>
+                 <span><strong>${escapeHtml(person.displayName || "Member")}</strong>${person.username ? `<small>@${escapeHtml(person.username)}</small>` : ""}</span>
+                 <span class="group-member-check">${selectedNewMessageUids.has(person.uid) ? icon("check") : ""}</span>
+               </button>`
+               : `<button type="button" class="people-result" data-start-message="${escapeHtml(person.uid)}">
                <span class="user-avatar">${renderAvatar(person.displayName || "Member", person.photoURL || "")}</span>
                <span><strong>${escapeHtml(person.displayName || "Member")}</strong>${person.username ? `<small>@${escapeHtml(person.username)}</small>` : ""}</span>
              </button>`).join("") : `<div class="message-inbox-empty">No people found.</div>`}
            </div>
+           ${state.newMessageMode === "group" ? `<div class="new-group-footer"><small>${state.selectedNewMessageUids.length} selected · up to 19 people</small><button type="button" class="btn btn-primary btn-sm" data-create-group ${state.selectedNewMessageUids.length < 2 || state.selectedNewMessageUids.length > 19 || !state.newGroupName.trim() || state.creatingGroup ? "disabled" : ""}>${state.creatingGroup ? "Creating…" : "Create group"}</button></div>` : ""}
          </section>
        </div>` : ""}
     ` : "";
@@ -4377,9 +4517,19 @@
     container.querySelectorAll("[data-new-message]").forEach((el) => el.addEventListener("click", () => {
       state.showNewMessage = true;
       state.newMessageQuery = "";
+      state.newMessageMode = "direct";
+      state.selectedNewMessageUids = [];
+      state.newGroupName = "";
       renderDashboard();
       document.getElementById("newMessageSearch")?.focus();
     }));
+    container.querySelectorAll("[data-new-message-mode]").forEach((el) =>
+      el.addEventListener("click", () => {
+        state.newMessageMode = el.dataset.newMessageMode;
+        renderDashboard();
+        document.getElementById("newMessageSearch")?.focus();
+      })
+    );
     container.querySelectorAll("[data-close-new-message]").forEach((el) => el.addEventListener("click", () => {
       state.showNewMessage = false;
       renderDashboard();
@@ -4402,6 +4552,37 @@
         next.setSelectionRange(caret, caret);
       }
     });
+    const newGroupName = document.getElementById("newGroupName");
+    if (newGroupName) newGroupName.addEventListener("input", (event) => {
+      state.newGroupName = event.target.value;
+      const caret = newGroupName.selectionStart;
+      renderDashboard();
+      const next = document.getElementById("newGroupName");
+      if (next) {
+        next.focus();
+        next.setSelectionRange(caret, caret);
+      }
+    });
+    container.querySelectorAll("[data-toggle-group-member]").forEach((button) =>
+      button.addEventListener("click", () => {
+        const uid = button.dataset.toggleGroupMember;
+        const selected = new Set(state.selectedNewMessageUids);
+        if (selected.has(uid)) {
+          selected.delete(uid);
+        } else if (selected.size >= 19) {
+          showToast("A group can include up to 19 other people.");
+          return;
+        } else {
+          selected.add(uid);
+        }
+        state.selectedNewMessageUids = [...selected];
+        renderDashboard();
+        document.getElementById("newMessageSearch")?.focus();
+      })
+    );
+    container.querySelectorAll("[data-create-group]").forEach((button) =>
+      button.addEventListener("click", createGroupConversation)
+    );
     container.querySelectorAll("[data-start-message]").forEach((el) => el.addEventListener("click", () => openDirectConversation(el.dataset.startMessage)));
     const messageInput = document.getElementById("messageComposerInput");
     if (messageInput) messageInput.addEventListener("input", () => {

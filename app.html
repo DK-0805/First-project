@@ -1236,6 +1236,46 @@
         }
         return conversationId;
       },
+      async createGroupConversation(currentUser, members, groupName) {
+        if (!activeDb) throw new Error("firestore-not-connected");
+        const name = String(groupName || "").trim();
+        if (!currentUser?.uid || !Array.isArray(members) ||
+            members.length < 2 || members.length > 19 ||
+            !name || name.length > 60) {
+          throw new Error("invalid-group-details");
+        }
+        const profiles = [currentUser, ...members];
+        const participantUids = profiles.map((profile) => profile?.uid || "");
+        const participants = [...new Set(participantUids)].sort();
+        if (participants.length !== profiles.length ||
+            participants.some((uid) => !uid)) {
+          throw new Error("invalid-group-participants");
+        }
+        const now = Date.now();
+        const conversation = doc(collection(activeDb, "conversations"));
+        await setDoc(conversation, {
+          participants,
+          participantNames: Object.fromEntries(profiles.map((profile) => [
+            profile.uid,
+            String(profile.displayName || "Member")
+          ])),
+          participantPhotos: Object.fromEntries(profiles.map((profile) => [
+            profile.uid,
+            String(profile.photoURL || "")
+          ])),
+          createdAtMs: now,
+          updatedAtMs: now,
+          lastMessageText: "",
+          lastMessageId: "",
+          lastMessageAtMs: 0,
+          lastSenderUid: "",
+          unreadCounts: Object.fromEntries(participants.map((uid) => [uid, 0])),
+          lastReadAtMs: Object.fromEntries(participants.map((uid) => [uid, now])),
+          groupName: name,
+          groupCreatedBy: currentUser.uid
+        });
+        return conversation.id;
+      },
       async sendDirectMessage(conversationId, sender, text) {
         if (!activeDb) throw new Error("firestore-not-connected");
         const messageText = String(text || "").trim();
@@ -1249,14 +1289,17 @@
           if (!snapshot.exists() || !participants.includes(sender.uid)) {
             throw new Error("conversation-not-available");
           }
-          const recipientUid = participants.find((uid) => uid !== sender.uid);
-          if (!recipientUid) throw new Error("invalid-conversation-participants");
+          if (participants.length < 2) throw new Error("invalid-conversation-participants");
           const now = Date.now();
           const unreadCounts = {
             ...(data.unreadCounts || {}),
-            [sender.uid]: 0,
-            [recipientUid]: Number(data.unreadCounts?.[recipientUid] || 0) + 1
+            [sender.uid]: 0
           };
+          participants.forEach((uid) => {
+            if (uid !== sender.uid) {
+              unreadCounts[uid] = Number(data.unreadCounts?.[uid] || 0) + 1;
+            }
+          });
           tx.set(message, {
             senderUid: sender.uid,
             senderName: sender.displayName || "Member",
