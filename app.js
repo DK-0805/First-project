@@ -2635,10 +2635,13 @@
     const all = state.communities || [];
     const mutedCommunityIds = state.users[uid]?.mutedCommunityIds || [];
     const card = (c, joined) => {
-      const owner = (state.people || []).find((person) => person.uid === c.ownerUid);
-      const admins = Array.isArray(c.adminUids) && c.adminUids.length
-        ? c.adminUids
-        : [c.ownerUid];
+      const created = c.createdAtMs
+        ? new Date(c.createdAtMs).toLocaleDateString(undefined, {
+          month: "short",
+          day: "numeric",
+          year: "numeric"
+        })
+        : "Date unavailable";
       return `
         <article class="com-card">
           <button type="button" class="com-card-main" data-com="open" data-id="${escapeHtml(c.id)}" aria-label="Open community ${escapeHtml(c.name)}">
@@ -2646,30 +2649,41 @@
             <span class="com-card-copy">
               <strong>${escapeHtml(c.name)}</strong>
               <span class="com-meta">${escapeHtml(c.description || "A place for members to connect.")}</span>
-              <span class="com-visibility">${c.demoPreview ? "Demo preview · read-only" : c.isPrivate ? "Private · join to view posts" : "Public · open to explore"}</span>
-              <span class="com-card-details">${c.members.length} members · created ${escapeHtml(c.createdAtMs ? new Date(c.createdAtMs).toLocaleDateString() : "date unavailable")} · by ${escapeHtml(owner?.displayName || "ChatLedger member")} · ${admins.length} admin${admins.length === 1 ? "" : "s"}</span>
+              <span class="com-card-details">${c.members.length} members · ${escapeHtml(created)}</span>
             </span>
           </button>
           <div class="com-actions">
-            ${c.demoPreview ? `<span class="com-meta">Preview</span>` : `<button type="button" class="btn btn-ghost btn-sm" data-mute-community="${escapeHtml(c.id)}">${mutedCommunityIds.includes(c.id) ? "Unmute" : "Mute"}</button>`}
-            ${c.demoPreview ? ""
-              : joined && c.ownerUid !== uid
-              ? `<button type="button" class="btn btn-ghost btn-sm" data-com="leave" data-id="${escapeHtml(c.id)}">Leave</button>`
-              : !joined
-                ? `<button type="button" class="btn btn-primary btn-sm" data-com="join" data-id="${escapeHtml(c.id)}">Join</button>`
-                : ""}
+            ${joined && !c.demoPreview ? `<details class="community-row-menu">
+              <summary class="community-row-menu-trigger" aria-label="Community options" title="Community options">${icon("more")}</summary>
+              <div class="community-row-menu-actions" role="group" aria-label="Community options">
+                <button type="button" data-mute-community="${escapeHtml(c.id)}">${mutedCommunityIds.includes(c.id) ? "Unmute community" : "Mute community"}</button>
+                ${c.ownerUid !== uid ? `<button type="button" data-com="leave" data-id="${escapeHtml(c.id)}">Leave community</button>` : ""}
+              </div>
+            </details>` : c.demoPreview
+              ? `<span class="com-discover-label">Demo</span>`
+              : `<button type="button" class="com-join-button" data-com="join" data-id="${escapeHtml(c.id)}">Join</button>`}
           </div>
         </article>`;
     };
     const mine = all.filter((c) => c.members.includes(uid));
     const others = all.filter((c) => !c.members.includes(uid));
     return `<div class="com-wrap">
-      <h4>Create a community</h4>
-      <input class="field-input" data-com-field="newName" minlength="2" maxlength="50" placeholder="Community name" value="${escapeHtml(state.newName || "")}">
-      <input class="field-input" data-com-field="newDesc" maxlength="160" placeholder="What is it about?" value="${escapeHtml(state.newDesc || "")}">
-      <button type="button" class="btn btn-primary btn-sm" data-com="create">Create community</button>
-      <h4>My communities</h4>${mine.map((c) => card(c, true)).join("") || '<div class="com-meta">You have not joined any yet.</div>'}
-      <h4>Discover</h4>${others.map((c) => card(c, false)).join("") || '<div class="com-meta">Nothing new to join.</div>'}
+      <div class="com-find-heading">
+        <div><h3>Find your people</h3><p>Join a community or start one around something you care about.</p></div>
+        <button type="button" class="btn btn-primary btn-sm" data-com="create">${icon("plus")} Create</button>
+      </div>
+      <div class="com-create-fields">
+        <input class="field-input" data-com-field="newName" minlength="2" maxlength="50" placeholder="Community name" aria-label="Community name" value="${escapeHtml(state.newName || "")}">
+        <input class="field-input" data-com-field="newDesc" maxlength="160" placeholder="What is it about?" aria-label="Community description" value="${escapeHtml(state.newDesc || "")}">
+      </div>
+      <section class="com-section">
+        <h4>Your communities <span class="com-section-count">${mine.length}</span></h4>
+        <div class="com-list">${mine.map((c) => card(c, true)).join("") || '<div class="com-empty">You have not joined any yet.</div>'}</div>
+      </section>
+      <section class="com-section">
+        <h4>Discover <span class="com-section-count">${others.length}</span></h4>
+        <div class="com-list">${others.map((c) => card(c, false)).join("") || '<div class="com-empty">Nothing new to join.</div>'}</div>
+      </section>
     </div>`;
   }
 
@@ -3808,8 +3822,8 @@
       <section class="messages-workspace ${activePerson ? "has-active-thread" : ""}" aria-label="Direct messages">
        <aside class="messages-inbox">
          <div class="messages-inbox-heading">
-           <h3>Inbox ${unreadMessageCount ? `<span class="message-inbox-total-badge" aria-label="${unreadMessageCount} unread messages">${unreadMessageLabel}</span>` : ""}</h3>
-           <button type="button" class="btn btn-secondary btn-sm" data-new-message>${icon("edit")} New message</button>
+           <h3>Messages ${unreadMessageCount ? `<span class="message-inbox-total-badge" aria-label="${unreadMessageCount} unread messages">${unreadMessageLabel}</span>` : ""}</h3>
+           <button type="button" class="message-compose-button" data-new-message aria-label="New message" title="New message">${icon("edit")}</button>
          </div>
          <label class="message-search-box">
            <span>${icon("search")}</span>
@@ -3838,10 +3852,9 @@
                <span class="user-avatar">${renderAvatar(name, photo)}</span>
                <span class="message-inbox-copy">
                  <strong>${escapeHtml(name)}</strong>
-                 <small>${conversation.demoPreview ? "Demo preview · " : ""}${escapeHtml(preview)}</small>
+                 <small><span class="message-inbox-preview">${conversation.demoPreview ? "Demo preview · " : ""}${escapeHtml(preview)}</span>${conversation.lastMessageAtMs ? `<time>${formatRelativeTime(conversation.lastMessageAtMs)}</time>` : ""}</small>
                </span>
                <span class="message-inbox-meta">
-                 <small>${conversation.lastMessageAtMs ? formatRelativeTime(conversation.lastMessageAtMs) : ""}</small>
                  ${unread ? `<b class="message-unread-count">${unread}</b>` : ""}
                </span>
              </button>`;
@@ -3917,7 +3930,6 @@
     const storiesHtml = state.dashTab === "feed" && !state.community ? `
       <section class="story-strip" aria-label="Stories">
         <div class="story-group">
-          <strong class="story-group-label">Stories</strong>
           <div class="story-list">
             <div class="story-card">
               ${ownStory ? `<button type="button" class="story-view" data-story-user="${escapeHtml(user.uid)}" aria-label="View your story">` : '<div class="story-view">'}
@@ -3933,7 +3945,6 @@
           </div>
         </div>
         ${seenStories.length ? `<div class="story-group">
-          <strong class="story-group-label">Seen</strong>
           <div class="story-list">${seenStories.map((story) => `<button type="button" class="story-view story-card seen" data-story-user="${escapeHtml(story.authorUid)}" aria-label="View ${escapeHtml(story.authorName)}’s seen story">
             <span class="story-avatar-ring"><span class="user-avatar">${renderAvatar(story.authorName || "Member", story.authorPhoto || "")}</span></span>
             <span class="story-name">${escapeHtml(story.authorName || "Member")}</span>

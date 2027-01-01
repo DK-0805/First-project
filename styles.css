@@ -5064,6 +5064,359 @@ button.mem-row{cursor:pointer}
   background: var(--indigo-50);
 }
 
+.messages-inbox-heading {
+  padding-block: 8px;
+  padding-inline: 12px;
+}
+
+.messages-inbox-heading h3 {
+  font-size: 18px;
+}
+
+.message-compose-button {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.message-compose-button:hover {
+  background: var(--bg-subtle);
+  color: var(--ink-primary);
+}
+
+.message-compose-button svg {
+  width: 18px;
+  height: 18px;
+}
+
+.message-search-box {
+  margin-block: 0 6px;
+  margin-inline: 10px;
+}
+
+.message-search-box input {
+  height: 36px;
+  border-radius: 9px;
+}
+
+.message-filters {
+  gap: 4px;
+  padding-block-end: 7px;
+  padding-inline: 10px;
+}
+
+.message-filters button {
+  padding-block: 4px;
+  padding-inline: 8px;
+  font-size: 10.5px;
+}
+
+.message-inbox-row {
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  gap: 10px;
+  padding-block: 9px;
+  padding-inline: 12px;
+  border: 0;
+  border-block-end: 1px solid var(--border-light);
+}
+
+.message-inbox-row:hover,
+.message-inbox-row.active {
+  background: transparent;
+}
+
+.message-inbox-row.active {
+  box-shadow: none;
+}
+
+.message-inbox-copy {
+  gap: 3px;
+}
+
+.message-inbox-copy small {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  font-size: 11px;
+}
+
+.message-inbox-copy .message-inbox-preview {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.message-inbox-copy time {
+  flex: 0 0 auto;
+  color: var(--ink-muted);
+  font-size: 10px;
+}
+
+.message-inbox-row.unread .message-inbox-copy small {
+  color: var(--ink-primary);
+  font-weight: 700;
+}
+
+.message-inbox-meta {
+  display: flex;
+  align-items: center;
+}
+
+.com-wrap {
+  display: block;
+  padding-block: 6px 20px;
+  padding-inline: 0;
+}
+
+.com-find-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 8px 12px;
+  padding-inline: var(--feed-gutter, 16px);
+}
+
+.com-find-heading h3,
+.com-find-heading p {
+  margin: 0;
+}
+
+.com-find-heading h3 {
+  font-family: var(--font-display);
+  font-size: 18px;
+}
+
+.com-find-heading p {
+  margin-block-start: 2px;
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.com-create-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding-block: 0 16px;
+  padding-inline: var(--feed-gutter, 16px);
+}
+
+.com-create-fields .field-input {
+  min-width: 0;
+  height: 36px;
+  padding-block: 0;
+  font-size: 12px;
+}
+
+.com-section {
+  margin-block-start: 4px;
+}
+
+.com-section + .com-section {
+  margin-block-start: 18px;
+}
+
+.com-section > h4 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding-block: 7px;
+  padding-inline: var(--feed-gutter, 16px);
+  font-family: var(--font-display);
+  font-size: 13px;
+}
+
+.com-section-count {
+  display: inline-grid;
+  min-width: 18px;
+  height: 18px;
+  place-items: center;
+  padding-inline: 5px;
+  border-radius: 9px;
+  background: var(--bg-subtle);
+  color: var(--ink-muted);
+  font: 600 10px/1 var(--font-sans);
+}
+
+.com-list {
+  border-block-start: 1px solid var(--border-light);
+}
+
+.com-card {
+  position: relative;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  border-block-end: 1px solid var(--border-light);
+  border-radius: 0;
+  background: transparent;
+  transition: background-color .18s ease;
+}
+
+.com-card:hover {
+  border-color: var(--border-light);
+  background: var(--bg-subtle);
+}
+
+.com-card-main {
+  align-items: flex-start;
+  gap: 10px;
+  padding-block: 11px;
+  padding-inline: var(--feed-gutter, 16px) 8px;
+}
+
+.com-card-mark {
+  margin-block-start: 1px;
+  border-radius: 11px;
+}
+
+.com-card-copy {
+  gap: 3px;
+  text-align: start;
+}
+
+.com-card-copy > strong {
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.com-meta {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.com-card-details {
+  overflow: hidden;
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.com-actions {
+  position: relative;
+  align-self: stretch;
+  padding-block: 0;
+  padding-inline: 4px 10px;
+}
+
+.com-join-button {
+  padding-block: 5px;
+  padding-inline: 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--indigo-600);
+  font: 700 11px var(--font-sans);
+  cursor: pointer;
+}
+
+.com-join-button:hover {
+  background: var(--bg-subtle);
+}
+
+.com-discover-label {
+  padding-inline: 6px;
+  color: var(--ink-muted);
+  font-size: 11px;
+}
+
+.community-row-menu {
+  position: relative;
+}
+
+.community-row-menu-trigger {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  color: var(--ink-muted);
+  cursor: pointer;
+  list-style: none;
+}
+
+.community-row-menu-trigger::-webkit-details-marker {
+  display: none;
+}
+
+.community-row-menu-trigger:hover {
+  background: var(--bg-page);
+  color: var(--ink-primary);
+}
+
+.community-row-menu-actions {
+  position: absolute;
+  z-index: 45;
+  inset-inline-end: 0;
+  inset-block-start: calc(100% + 4px);
+  display: grid;
+  min-width: 150px;
+  padding: 4px;
+  border: 1px solid var(--border-light);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-md);
+}
+
+.community-row-menu-actions button {
+  padding-block: 8px;
+  padding-inline: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-primary);
+  text-align: start;
+  cursor: pointer;
+}
+
+.community-row-menu-actions button:hover {
+  background: var(--bg-page);
+}
+
+.com-empty {
+  padding-block: 14px;
+  padding-inline: var(--feed-gutter, 16px);
+  border-block-end: 1px solid var(--border-light);
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+@media (max-width: 600px) {
+  .com-find-heading {
+    align-items: flex-start;
+  }
+
+  .com-find-heading .btn {
+    flex: 0 0 auto;
+    padding-block: 6px;
+    padding-inline: 9px;
+  }
+
+  .com-create-fields {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+
+  .com-card-main {
+    padding-inline-start: var(--feed-gutter, 16px);
+  }
+}
+
 @media (min-width: 861px) {
   .dashboard-section.messages-dashboard-active {
     height: calc(100dvh - var(--header-h));
