@@ -62,8 +62,6 @@
     messageQuery: "",
     messageDraft: "",
     messageThreadScrollToBottom: false,
-    editingMessageId: null,
-    editingMessageText: "",
     sendingMessage: false,
     showNewMessage: false,
     newMessageQuery: "",
@@ -1501,6 +1499,30 @@
     }
   }
 
+  function syncDashboardHeaderAction() {
+    const button = document.getElementById("headerUserChip");
+    if (!button || !state.currentUser) return;
+    const isFeed = state.activeView === "dashboard" && state.dashTab === "feed";
+    const isProfile = state.activeView === "dashboard" && state.dashTab === "profile";
+    const label = state.currentUser.displayName || "Member";
+    const actionLabel = isFeed
+      ? "Notifications"
+      : isProfile
+        ? "Profile options"
+        : "Open profile menu";
+    button.classList.toggle("dashboard-notification-trigger", isFeed);
+    button.classList.toggle("dashboard-profile-trigger", isProfile);
+    button.title = actionLabel;
+    button.setAttribute("aria-label", actionLabel);
+    button.innerHTML = `
+      <span class="user-avatar" id="headerUserAvatar"></span>
+      <span class="user-chip-name" id="headerUserName">${escapeHtml(label)}</span>
+      <span class="header-action-icon">${isFeed ? icon("bell") : isProfile ? icon("settings") : ""}</span>
+      ${isFeed && state.notifications.some((item) => !item.read) ? '<span class="header-notification-badge" aria-label="Unread notifications"></span>' : ""}
+    `;
+    renderAvatarContent(document.getElementById("headerUserAvatar"), state.currentUser);
+  }
+
   /* ------------------------------------------------------------------------
      10B. Threads-Style Community Dashboard (Posts, Emoji, Format, Saved)
      ------------------------------------------------------------------------ */
@@ -2179,16 +2201,14 @@
     if (!bridge || !bridge.markNotificationsRead || !user) return;
     const categoryTypes = {
       requests: ["followRequest"],
-      mentions: ["mention"],
-      following: ["follow"],
-      reposts: ["repost"]
+      mentions: ["mention"]
     };
     const types = categoryTypes[tab];
     const visible = state.notifications.filter((item) =>
       !item.read && (types
         ? types.includes(item.type)
         : tab === "notifications" &&
-          !["followRequest", "mention", "follow", "repost"].includes(item.type))
+          !["followRequest", "mention"].includes(item.type))
     );
     const ids = visible
       .map((item) => item.id)
@@ -2431,14 +2451,13 @@
         <section class="community-members-about" aria-labelledby="communityAboutHeading">
           <h3 id="communityAboutHeading">About this community</h3>
           <p class="community-about-description">${escapeHtml(c.description || "No description provided.")}</p>
-          <div class="community-about-meta">
-            <span>${c.members.length} member${c.members.length === 1 ? "" : "s"}</span>
-            <span>Created ${escapeHtml(created)}</span>
-            <span>${c.isPrivate ? "Private community" : "Public community"}</span>
-          </div>
           <div class="community-about-people">
             <div><strong>Created by:</strong><span data-community-owner>${escapeHtml(owner?.displayName || "ChatLedger member")}</span></div>
             <div><strong>Admins:</strong><span data-community-admins>${escapeHtml(adminLabel || "No admins listed")}</span></div>
+          </div>
+          <div class="community-about-meta">
+            <span>Created ${escapeHtml(created)}</span>
+            <span>${c.isPrivate ? "Private community" : "Public community"}</span>
           </div>
         </section>
         <div class="community-members-actions" aria-label="Community actions">
@@ -3508,6 +3527,7 @@
     back: '<path d="M15 18l-6-6 6-6M9 12h12"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     more: '<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>',
+    bell: '<path d="M18 8a6 6 0 00-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/>',
     check: '<path d="m5 12 4 4L19 6"/>',
     checks: '<path d="m2 12 4 4L16 6"/><path d="m9 12 4 4 9-10"/>',
     refresh: '<path d="M20 7v5h-5M4 17v-5h5"/><path d="M5.6 9a7 7 0 0111.5-2L20 12M4 12l2.9 5a7 7 0 0011.5-2"/>',
@@ -3649,8 +3669,6 @@
     let visiblePosts = state.dashTab === "saved" ? savedPosts
       : state.dashTab === "liked" ? likedPosts
         : state.dashTab === "archive" ? archivedPosts
-          : state.dashTab === "activity" && state.activityTab === "reposts"
-            ? allPosts.filter((post) => (post.reposts || []).includes(user.uid))
       : state.dashTab === "profile" ? (
         state.profileTab === "media" ? profilePosts.filter((p) => (p.media || []).length)
           : state.profileTab === "reposts" ? profileReposts
@@ -3778,7 +3796,7 @@
       saved: { title: "Saved", desc: "Posts from other members and yourself that you bookmarked." },
       liked: { title: "Liked", desc: "Threads you have liked." },
       archive: { title: "Archive", desc: "Threads hidden from your profile." },
-      activity: { title: "Activity", desc: "Requests, mentions, people, and reposts." },
+      activity: { title: "Activity", desc: "Requests, suggestions, notifications, and mentions." },
       settings: { title: "Settings", desc: "Manage your account and preferences." },
       messages: { title: "Messages", desc: "Private conversations with people in your community." },
       profile: { title: isOwnProfile ? "My Profile" : profName, desc: isOwnProfile ? "Your details and everything you have posted." : "Posts shared by this member." }
@@ -3823,7 +3841,10 @@
           </div>`).join("")}
         </div>
       </section>` : "";
-    const activityTabs = ["requests", "suggestions", "notifications", "mentions", "following", "reposts"];
+    if (state.activityTab === "following" || state.activityTab === "reposts") {
+      state.activityTab = "notifications";
+    }
+    const activityTabs = ["requests", "suggestions", "notifications", "mentions"];
     const activityHasUnread = (tab) => {
       if (tab === "requests") {
         return state.followRequests.some((request) => request.read !== true) ||
@@ -3831,10 +3852,8 @@
       }
       if (tab === "suggestions") return false;
       if (tab === "mentions") return state.notifications.some((item) => !item.read && item.type === "mention");
-      if (tab === "following") return state.notifications.some((item) => !item.read && item.type === "follow");
-      if (tab === "reposts") return state.notifications.some((item) => !item.read && item.type === "repost");
       return state.notifications.some((item) =>
-        !item.read && !["followRequest", "mention", "follow", "repost"].includes(item.type)
+        !item.read && !["followRequest", "mention"].includes(item.type)
       );
     };
     const activityContent = state.activityTab === "requests"
@@ -3869,20 +3888,13 @@
               <span class="user-avatar">${renderAvatar(item.actorName || "Member", item.actorPhoto || "")}</span>
               <span><strong>${escapeHtml(item.actorName || "Member")}</strong><small>${escapeHtml(item.text || "interacted with you")}</small></span>
             </button>`).join("") || `<div class="dash-empty"><h3>No notifications yet</h3><p>Your activity will appear here.</p></div>`)
-        : state.activityTab === "following"
-          ? (state.people.filter((person) => following.includes(person.uid)).map((person) => `<button type="button" class="activity-row activity-person" data-open-profile="${escapeHtml(person.uid)}">
-              <span class="user-avatar">${renderAvatar(person.displayName || "Member", person.photoURL || "")}</span>
-              <span><strong>${escapeHtml(person.displayName || "Member")}</strong><small>${person.username ? `@${escapeHtml(person.username)}` : "You follow this person"}</small></span>
-            </button>`).join("") || `<div class="dash-empty"><h3>Not following anyone</h3><p>People you follow will appear here.</p></div>`)
-          : state.activityTab === "reposts"
-            ? (visiblePosts.map((post) => `<div class="activity-repost"><small>${escapeHtml(post.authorName || "Member")}’s thread · Reposted</small><p>${formatPostHtml(post.content || "")}</p></div>`).join("") || `<div class="dash-empty"><h3>No reposts yet</h3><p>Your reposts will appear here.</p></div>`)
-            : (() => {
-                const mentions = state.notifications.filter((item) => item.type === "mention");
-                return mentions.map((item) => `<button type="button" class="activity-row activity-person ${item.read ? "" : "unread"}" data-notification-actor="${escapeHtml(item.actorUid || "")}" data-notification-id="${escapeHtml(item.id || "")}">
-                  <span class="user-avatar">${renderAvatar(item.actorName || "Member", item.actorPhoto || "")}</span>
-                  <span><strong>${escapeHtml(item.actorName || "Member")}</strong><small>${escapeHtml(item.text || "mentioned you")}</small></span>
-                </button>`).join("") || `<div class="dash-empty"><h3>No mentions yet</h3><p>When someone mentions you, it will appear here.</p></div>`;
-              })();
+          : (() => {
+              const mentions = state.notifications.filter((item) => item.type === "mention");
+              return mentions.map((item) => `<button type="button" class="activity-row activity-person ${item.read ? "" : "unread"}" data-notification-actor="${escapeHtml(item.actorUid || "")}" data-notification-id="${escapeHtml(item.id || "")}">
+                <span class="user-avatar">${renderAvatar(item.actorName || "Member", item.actorPhoto || "")}</span>
+                <span><strong>${escapeHtml(item.actorName || "Member")}</strong><small>${escapeHtml(item.text || "mentioned you")}</small></span>
+              </button>`).join("") || `<div class="dash-empty"><h3>No mentions yet</h3><p>When someone mentions you, it will appear here.</p></div>`;
+            })();
     const activityHtml = state.dashTab === "activity" ? `
       <section class="activity-panel">
         <div class="underline-tab-bar activity-tabs" role="tablist">
@@ -3893,7 +3905,7 @@
     const settingsHtml = state.dashTab === "settings" ? `
       <section class="profile-settings">
         <h3>Account</h3>
-        <button type="button" data-settings-action="following">${icon("users")} Follow and invite <span>People you follow and suggestions</span></button>
+        <button type="button" data-settings-action="following">${icon("users")} Follow and invite <span>Discover and follow suggested people</span></button>
         <button type="button" data-settings-action="saved">${icon("bookmark")} Saved <span>${savedPosts.length} threads</span></button>
         <button type="button" data-settings-action="liked">${icon("heart")} Likes <span>${likedPosts.length} threads</span></button>
         <button type="button" data-settings-action="archive">${icon("edit")} Archive <span>${archivedPosts.length} threads</span></button>
@@ -4046,20 +4058,17 @@
                    Number(activeConversation?.lastReadAtMs?.[recipientUid] || 0) >=
                    Number(message.createdAtMs || 0)
                  );
-               const editing = state.editingMessageId === message.id;
                return `<div class="message-bubble-row ${mine ? "mine" : ""}">
                  <div class="message-bubble">
-                   ${editing
-                     ? `<div class="message-edit-box"><textarea class="edit-box" data-message-edit-input maxlength="2000" rows="3">${escapeHtml(state.editingMessageText)}</textarea><div class="message-edit-actions"><button type="button" class="btn btn-ghost btn-sm" data-message-edit-cancel>Cancel</button><button type="button" class="btn btn-primary btn-sm" data-message-edit-save="${escapeHtml(message.id)}">Save</button></div></div>`
-                     : `${activePerson.isGroup && !mine ? `<small class="message-group-sender">${escapeHtml(message.senderName || "Member")}</small>` : ""}<div class="message-bubble-content">
-                         <div class="message-bubble-text">${formatPostHtml(message.text || "")}</div>
-                         ${mine && !activeConversation?.demoPreview ? `<button type="button" class="message-edit-button" data-message-edit="${escapeHtml(message.id)}" data-message-text="${escapeHtml(message.text || "")}" aria-label="Edit message" title="Edit message">${icon("edit")}</button>` : ""}
-                         <small class="message-bubble-meta">
-                           <span>${formatRelativeTime(message.createdAtMs)}</span>
-                           ${message.editedAtMs ? `<span>edited</span>` : ""}
-                           ${mine ? `<span class="message-receipt" aria-label="${isRead ? "Read" : "Sent"}">${icon(isRead ? "checks" : "check")}</span>` : ""}
-                         </small>
-                       </div>`}
+                   ${activePerson.isGroup && !mine ? `<small class="message-group-sender">${escapeHtml(message.senderName || "Member")}</small>` : ""}
+                   <div class="message-bubble-content">
+                     <div class="message-bubble-text">${formatPostHtml(message.text || "")}</div>
+                     <small class="message-bubble-meta">
+                       <span>${formatRelativeTime(message.createdAtMs)}</span>
+                       ${message.editedAtMs ? `<span>edited</span>` : ""}
+                       ${mine ? `<span class="message-receipt" aria-label="${isRead ? "Read" : "Sent"}">${icon(isRead ? "checks" : "check")}</span>` : ""}
+                     </small>
+                   </div>
                  </div>
                </div>`;
              }).join("") : `<div class="message-thread-empty">Say hello to start the conversation.</div>`}
@@ -4293,14 +4302,14 @@
                 </div>
               </details>` : ""}
             </div>
-            ${commentsOpen ? `<div class="thread-line"></div>` : ""}
+            ${commentsOpen && !(state.dashTab === "feed" && !state.community) ? `<div class="thread-line"></div>` : ""}
           </div>
           <div class="thread-post-content">
             <div class="post-head">
               <div class="post-author-meta">
                 <span class="post-author-name clickable" data-open-profile="${escapeHtml(post.authorUid || "")}">${escapeHtml(post.authorName || "Member")}</span>
                 <span class="post-time">· ${formatRelativeTime(post.createdAtMs)}${post.editedAtMs ? " · edited" : ""}</span>
-                ${isDemoPreview ? `<span class="thread-pill" style="margin-top:0;">Demo preview</span>` : ""}
+                ${isDemoPreview && !(state.dashTab === "feed" && !state.community) ? `<span class="thread-pill" style="margin-top:0;">Demo preview</span>` : ""}
                 ${state.dashTab === "saved" && !isMine ? `<span class="thread-pill" style="margin-top:0;">Saved from ${escapeHtml(post.authorName || "Member")}</span>` : ""}
               </div>
               ${isMine ? `<div class="post-owner-actions"><button type="button" class="btn btn-ghost btn-sm" data-edit-post="${escapeHtml(post.id)}">Edit</button><button type="button" class="btn btn-ghost btn-sm" data-archive-post="${escapeHtml(post.id)}">${(post.archivedBy || []).includes(user.uid) ? "Restore" : "Archive"}</button><button type="button" class="btn btn-ghost btn-sm" data-delete-post="${escapeHtml(post.id)}">Delete</button></div>` : ""}
@@ -4383,7 +4392,7 @@
                 <span class="dash-nav-left">${icon("plus")}</span><span class="dash-nav-label">Post</span>
               </button>
               <button type="button" class="dash-nav-btn ${state.dashTab === "activity" ? "active" : ""}" data-dash-tab="activity" title="Activity" aria-label="Activity">
-                <span class="dash-nav-left">${icon("heart")}</span><span class="dash-nav-label">Activity</span>
+                <span class="dash-nav-left">${icon("bell")}</span><span class="dash-nav-label">Activity</span>
                 ${state.notifications.some((item) => !item.read) || state.followRequests.some((request) => request.read !== true) ? '<span class="dash-nav-dot" aria-label="Unread activity"></span>' : ""}
               </button>
               <button type="button" class="dash-nav-btn dash-nav-desktop-only ${state.dashTab === "communities" ? "active" : ""}" data-dash-tab="communities" title="Communities" aria-label="Communities">
@@ -4529,6 +4538,8 @@
       ${state.dashTab === "feed" && activeCommunity?.members.includes(user.uid) && !activeCommunity.demoPreview ? `<button type="button" class="community-compose-fab" data-compose-community aria-label="Start a thread" title="Start a thread">${icon("addBox")}</button>` : ""}
       ${profileEditorHtml}
     `;
+
+    syncDashboardHeaderAction();
 
     if (communityComposeResizeHandler) {
       window.removeEventListener("resize", communityComposeResizeHandler);
@@ -4722,46 +4733,6 @@
         if (state.activeView === "dashboard") renderDashboard();
       }
     });
-    container.querySelectorAll("[data-message-edit]").forEach((button) => {
-      button.addEventListener("click", () => {
-        state.editingMessageId = button.dataset.messageEdit;
-        state.editingMessageText = button.dataset.messageText || "";
-        renderDashboard();
-      });
-    });
-    container.querySelectorAll("[data-message-edit-cancel]").forEach((button) => {
-      button.addEventListener("click", () => {
-        state.editingMessageId = null;
-        state.editingMessageText = "";
-        renderDashboard();
-      });
-    });
-    container.querySelectorAll("[data-message-edit-input]").forEach((input) => {
-      input.addEventListener("input", () => {
-        state.editingMessageText = input.value;
-      });
-    });
-    container.querySelectorAll("[data-message-edit-save]").forEach((button) => {
-      button.addEventListener("click", async () => {
-        const text = state.editingMessageText.trim();
-        if (!text || state.editingMessageId !== button.dataset.messageEditSave) return;
-        try {
-          await window.CHATLEDGER_FIRESTORE.updateDirectMessage(
-            state.activeConversationId,
-            button.dataset.messageEditSave,
-            user.uid,
-            text
-          );
-          state.editingMessageId = null;
-          state.editingMessageText = "";
-          state.messageThreadScrollToBottom = true;
-          renderDashboard();
-          showToast("Message updated.");
-        } catch (err) {
-          showToast("Could not edit message: " + ((err && (err.code || err.message)) || "error"));
-        }
-      });
-    });
     container.querySelectorAll("[data-members]").forEach((el) => el.addEventListener("click", () => openMembers(el.dataset.members)));
     container.querySelectorAll("[data-community-settings]").forEach((el) => el.addEventListener("click", () => openCommunitySettings(el.dataset.communitySettings)));
     container.querySelectorAll("[data-mute-community]").forEach((el) => el.addEventListener("click", () => {
@@ -4781,7 +4752,7 @@
     container.querySelectorAll("[data-activity-tab]").forEach((el) => el.addEventListener("click", () => {
       if (state.activityTab === el.dataset.activityTab) return;
       state.activityTab = el.dataset.activityTab;
-      if (["requests", "notifications", "mentions", "following", "reposts"].includes(state.activityTab)) {
+      if (["requests", "notifications", "mentions"].includes(state.activityTab)) {
         markActivityNotificationsRead(state.activityTab);
       }
       if (state.activityTab === "requests") markFollowRequestsRead();
@@ -4806,7 +4777,7 @@
       const action = el.dataset.settingsAction;
       if (action === "following") {
         state.dashTab = "activity";
-        state.activityTab = "following";
+        state.activityTab = "suggestions";
       } else {
         state.dashTab = action;
       }
@@ -5481,6 +5452,7 @@
     const createdAt = user.metadata && user.metadata.creationTime
       ? new Date(user.metadata.creationTime).toLocaleDateString()
       : "Today";
+    const hasUnreadNotifications = state.notifications.some((item) => !item.read);
 
     document.getElementById("accountModalBody").innerHTML = `
       <div class="account-hero-card">
@@ -5514,6 +5486,7 @@
 
       <div class="account-menu-actions">
         <button type="button" class="btn btn-secondary btn-sm" id="modalMyProfileBtn">${icon("user")} My profile</button>
+        <button type="button" class="btn btn-secondary btn-sm" id="modalNotificationsBtn">${icon("bell")} Notifications${hasUnreadNotifications ? '<span class="account-menu-unread" aria-label="Unread notifications"></span>' : ""}</button>
         <button type="button" class="btn btn-secondary btn-sm" id="modalActivityBtn">${icon("heart")} Activity</button>
         <button type="button" class="btn btn-secondary btn-sm" id="modalSettingsBtn">${icon("settings")} Settings</button>
         <button type="button" class="btn btn-signout btn-sm" id="modalSignOutBtn">Sign out</button>
@@ -5524,6 +5497,11 @@
       closeAllModals();
       state.profileUid = null;
       navigateToDashboard("profile");
+    });
+    document.getElementById("modalNotificationsBtn").addEventListener("click", () => {
+      closeAllModals();
+      state.activityTab = "notifications";
+      navigateToDashboard("activity");
     });
     document.getElementById("modalActivityBtn").addEventListener("click", () => {
       closeAllModals();
@@ -5972,7 +5950,19 @@
     communitiesButton.addEventListener("click", () => navigateToDashboard("communities"));
   }
 
-  ["headerUserChip", "mobileUserChip", "heroViewAccountBtn"].forEach((id) => {
+  const headerUserChip = document.getElementById("headerUserChip");
+  if (headerUserChip) {
+    headerUserChip.addEventListener("click", () => {
+      if (state.activeView === "dashboard" && state.dashTab === "feed") {
+        state.activityTab = "notifications";
+        navigateToDashboard("activity");
+      } else {
+        openAccountDetailsModal();
+      }
+    });
+  }
+
+  ["mobileUserChip", "heroViewAccountBtn"].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.addEventListener("click", openAccountDetailsModal);
   });

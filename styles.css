@@ -2097,6 +2097,7 @@ button {
 }
 
 .user-chip-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -2109,6 +2110,51 @@ button {
   font-weight: 600;
   transition: var(--transition);
   max-width: 210px;
+}
+
+.header-action-icon {
+  display: none;
+}
+
+.user-chip-btn.dashboard-notification-trigger,
+.user-chip-btn.dashboard-profile-trigger {
+  width: 40px;
+  height: 40px;
+  max-width: 40px;
+  justify-content: center;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.dashboard-notification-trigger #headerUserAvatar,
+.dashboard-notification-trigger #headerUserName,
+.dashboard-profile-trigger #headerUserAvatar,
+.dashboard-profile-trigger #headerUserName {
+  display: none;
+}
+
+.dashboard-notification-trigger .header-action-icon,
+.dashboard-profile-trigger .header-action-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dashboard-notification-trigger .header-action-icon svg,
+.dashboard-profile-trigger .header-action-icon svg {
+  width: 19px;
+  height: 19px;
+}
+
+.header-notification-badge {
+  position: absolute;
+  inset-block-start: 5px;
+  inset-inline-end: 5px;
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--bg-surface);
+  border-radius: 50%;
+  background: var(--rose-600);
 }
 
 .user-chip-btn:hover {
@@ -2799,15 +2845,6 @@ button {
 .activity-actions {
   display: flex;
   gap: 6px;
-}
-
-.activity-repost {
-  padding: 14px 4px;
-  border-bottom: 1px solid var(--border-light);
-}
-
-.activity-repost small {
-  color: var(--ink-muted);
 }
 
 .profile-settings {
@@ -3526,12 +3563,6 @@ button {
   overflow-wrap: anywhere;
 }
 
-.message-edit-button{position:static;flex:0 0 22px;width:22px;height:22px;display:grid;place-items:center;padding:0;border:0;border-radius:999px;background:transparent;color:var(--ink-muted);cursor:pointer}
-.message-bubble:hover .message-edit-button,.message-edit-button:focus-visible{color:var(--ink-primary)}
-.message-edit-button svg{width:13px;height:13px}
-.message-edit-box{display:grid;gap:6px;min-width:min(320px,70vw)}
-.message-edit-actions{display:flex;justify-content:flex-end;gap:6px}
-
 .message-bubble-row.mine .message-bubble {
   border-color: transparent;
   border-radius: 15px 15px 4px 15px;
@@ -3725,6 +3756,14 @@ button {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.account-menu-unread {
+  width: 7px;
+  height: 7px;
+  margin-inline-start: 4px;
+  border-radius: 50%;
+  background: var(--rose-600);
 }
 
 @media (max-width: 600px) {
@@ -6512,4 +6551,16 @@ body.dashboard-immersive .dash-center-shell {
   body.dashboard-workspace-active .dash-sidebar-footer {
     display: contents;
   }
+}
+
+.dash-center-shell-home-feed .community-feed-header ~ .home-feed-posts > .thread-post {
+  padding-block: 10px;
+}
+
+.dash-center-shell-home-feed .community-feed-header ~ .home-feed-posts .post-head {
+  margin-block-end: 4px;
+}
+
+.dash-center-shell-home-feed .community-feed-header ~ .home-feed-posts .post-actions {
+  margin-block-start: 8px;
 }
