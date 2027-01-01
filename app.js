@@ -3408,6 +3408,7 @@
     settings: '<path d="M4 7h8M16 7h4M4 17h4M12 17h8"/><circle cx="14" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
     bookmark: '<path d="M6 3h12v18l-6-4-6 4z"/>',
     edit: '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
     users: '<circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6M16 4a4 4 0 010 8M18 15c3 1 4 3 4 6"/>',
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>',
     heart: '<path d="M12 21C5 16 3 12 3 8.500a4.500 4.500 0 019-1 4.500 4.500 0 019 1c0 3.500-2 7.500-9 12.500z"/>',
@@ -3741,8 +3742,8 @@
               })();
     const activityHtml = state.dashTab === "activity" ? `
       <section class="activity-panel">
-        <div class="activity-tabs" role="tablist">
-          ${activityTabs.map((tab) => `<button type="button" class="${state.activityTab === tab ? "active" : ""}" data-activity-tab="${tab}">${tab === "requests" && state.followRequests.length ? `Requests · ${state.followRequests.length}` : tab.charAt(0).toUpperCase() + tab.slice(1)}${activityHasUnread(tab) ? '<span class="activity-unread-dot" aria-label="Unread"></span>' : ""}</button>`).join("")}
+        <div class="underline-tab-bar activity-tabs" role="tablist">
+          ${activityTabs.map((tab) => `<button type="button" role="tab" aria-selected="${state.activityTab === tab}" class="${state.activityTab === tab ? "active" : ""}" data-activity-tab="${tab}">${tab === "requests" && state.followRequests.length ? `Requests · ${state.followRequests.length}` : tab.charAt(0).toUpperCase() + tab.slice(1)}${activityHasUnread(tab) ? '<span class="activity-unread-dot" aria-label="Unread"></span>' : ""}</button>`).join("")}
         </div>
         <div class="activity-list">${activityContent}</div>
       </section>` : "";
@@ -3837,14 +3838,14 @@
            <span>${icon("search")}</span>
            <input id="messageSearchInput" type="search" value="${escapeHtml(state.messageQuery)}" placeholder="Search conversations" aria-label="Search conversations">
          </label>
-         <div class="message-filters" role="group" aria-label="Conversation filter">
+         <div class="underline-tab-bar message-filters" role="tablist" aria-label="Conversation filter">
            ${[
              ["all", "All"],
              ["unread", "Unread"],
              ["read", "Read"],
              ["unanswered", "Unanswered"],
              ["requests", "Requests"]
-           ].map(([filter, label]) => `<button type="button" class="${state.messageFilter === filter ? "active" : ""}" data-message-filter="${filter}">${label}</button>`).join("")}
+           ].map(([filter, label]) => `<button type="button" role="tab" aria-selected="${state.messageFilter === filter}" class="${state.messageFilter === filter ? "active" : ""}" data-message-filter="${filter}">${label}</button>`).join("")}
          </div>
          <div class="message-inbox-list">
            ${messageConversations.length ? messageConversations.map((conversation) => {
@@ -4237,7 +4238,7 @@
                 ${activeCommunity.members.includes(user.uid) && !activeCommunity.demoPreview
                   ? `<button type="button" class="btn btn-primary btn-sm" data-compose-community aria-label="Start a thread">Start a thread</button>`
                   : ""}
-                <button type="button" class="btn btn-secondary btn-sm" data-members="${escapeHtml(activeCommunity.id)}">${icon("users")} ${activeCommunity.members.length} members</button>
+                <button type="button" class="btn btn-secondary btn-sm" data-members="${escapeHtml(activeCommunity.id)}" aria-label="About community" title="About community">${icon("info")} About community</button>
                 ${activeCommunity.demoPreview
                   ? `<span class="com-meta">Demo preview · read-only</span>`
                   : `<details class="community-overflow-menu">
@@ -4283,7 +4284,7 @@
                 <div class="prof-stats"><div><b>${profilePosts.length}</b><span>Posts</span></div><button type="button" class="profile-stat-button" data-profile-users="followers"><b>${followers.length}</b><span>Followers</span></button><button type="button" class="profile-stat-button" data-profile-users="following"><b>${following.length}</b><span>Following</span></button><div><b>${profileReplies.reduce((sum, post) => sum + post.comments.filter((comment) => comment.authorUid === profileUid).length, 0)}</b><span>Replies</span></div>${isOwnProfile ? `<div><b>${totalLikesReceived}</b><span>Likes received</span></div>` : ""}</div>
               </div>
               ${isOwnProfile ? `<button type="button" class="btn btn-secondary btn-sm" id="editProfileBtn">Edit profile</button><button type="button" class="btn btn-secondary btn-sm" data-dash-tab="settings" title="Settings" aria-label="Settings">${icon("sliders")}</button>` : `<button type="button" class="btn btn-ghost btn-sm" data-about-profile="${escapeHtml(profileUid)}">About</button>${pu.demoPreview ? "" : `<button type="button" class="btn btn-secondary btn-sm" data-profile-controls="${escapeHtml(profileUid)}">More</button>`}<button type="button" class="btn ${iFollow ? "btn-secondary" : "btn-primary"} btn-sm" data-follow="${escapeHtml(profileUid)}" ${pu.demoPreview || blockedUids.includes(profileUid) || (pu.blockedUids || []).includes(user.uid) ? "disabled" : ""}>${pu.demoPreview ? "Demo" : blockedUids.includes(profileUid) ? "Blocked" : iFollow ? "Unfollow" : state.followRequested ? "Requested" : "Follow"}</button><button type="button" class="btn btn-secondary btn-sm" data-message-user="${escapeHtml(profileUid)}" ${pu.demoPreview || blockedUids.includes(profileUid) || (pu.blockedUids || []).includes(user.uid) ? "disabled" : ""}>${icon("chat")} Message</button>`}
-            </div><div class="profile-tabs">${["posts", "replies", "media", "reposts"].map((tab) => `<button type="button" class="profile-tab ${state.profileTab === tab ? "active" : ""}" data-profile-tab="${tab}">${tab.charAt(0).toUpperCase() + tab.slice(1)}</button>`).join("")}</div>` : ""}${messageHtml || activityHtml || settingsHtml || feedBodyHtml}            </div>
+            </div><div class="underline-tab-bar profile-tabs" role="tablist">${["posts", "replies", "media", "reposts"].map((tab) => `<button type="button" class="profile-tab ${state.profileTab === tab ? "active" : ""}" role="tab" aria-selected="${state.profileTab === tab}" data-profile-tab="${tab}">${tab.charAt(0).toUpperCase() + tab.slice(1)}</button>`).join("")}</div>` : ""}${messageHtml || activityHtml || settingsHtml || feedBodyHtml}            </div>
             ${state.dashTab === "feed" && state.feedHasMore
               ? `<div class="feed-load-more home-feed-load-more"><button type="button" class="btn btn-secondary btn-sm" data-load-more-posts ${state.feedLoadingMore ? "disabled" : ""}>${state.feedLoadingMore ? "Loading…" : "Load older posts"}</button></div>`
               : ""}
