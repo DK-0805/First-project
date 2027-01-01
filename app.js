@@ -4,6 +4,7 @@
 
 (function () {
   const D = window.CHATLEDGER_DATA;
+  let communityComposeResizeHandler = null;
 
   const state = {
     ccTab: "inbox",
@@ -4406,12 +4407,7 @@
               </button>
             </nav>
             <div class="dash-sidebar-footer">
-              <button type="button" class="dashboard-sidebar-account" data-sidebar-account title="Open account details">
-                <span class="user-avatar">${renderAvatar(user.displayName || "Member", user.photoURL || "")}</span>
-                <span class="dashboard-sidebar-account-copy"><strong>${escapeHtml(user.displayName || "Member")}</strong><small>${escapeHtml(sidebarUsername ? `@${sidebarUsername}` : user.email || "Account")}</small></span>
-                <span class="dashboard-sidebar-account-more">${icon("more")}</span>
-              </button>
-              <button type="button" class="dashboard-sidebar-new-post" data-compose-nav>
+              <button type="button" class="dashboard-sidebar-new-post" data-compose-nav aria-label="New post" title="New post">
                 <span>${icon("plus")}</span><span>New Post</span>
               </button>
               <button type="button" class="dash-nav-btn dash-sidebar-signout" id="dashSidebarSignOutBtn" title="Sign out" aria-label="Sign out">
@@ -4422,7 +4418,7 @@
 
           <!-- Center Threads Feed Column -->
           <div class="dash-center-shell ${state.dashTab === "feed" ? "dash-center-shell-home-feed" : ""}">
-            ${state.dashTab === "feed" && !activeCommunity ? "" : activeCommunity ? `
+            ${state.dashTab === "messages" || (state.dashTab === "feed" && !activeCommunity) ? "" : activeCommunity ? `
               <div class="dash-feed-header community-feed-header">
                 <div class="community-header-topline">
                   <button type="button" class="community-back-button" data-community-back aria-label="Back to communities" title="Back to communities">${icon("back")}</button>
@@ -4491,17 +4487,17 @@
                     <button type="button" class="btn btn-secondary btn-sm" data-message-user="${escapeHtml(profileUid)}" ${pu.demoPreview || blockedUids.includes(profileUid) || (pu.blockedUids || []).includes(user.uid) ? "disabled" : ""}>${icon("chat")} Message</button>
                   </div>` : ""}
                 </div>
+                <div class="prof-stats ${isOwnProfile ? "prof-stats-own" : ""}">
+                  <div><b>${profilePosts.length}</b><span>Posts</span></div>
+                  <button type="button" class="profile-stat-button" data-profile-users="followers"><b>${followers.length}</b><span>Followers</span></button>
+                  <button type="button" class="profile-stat-button" data-profile-users="following"><b>${following.length}</b><span>Following</span></button>
+                  <div><b>${profileReplies.reduce((sum, post) => sum + post.comments.filter((comment) => comment.authorUid === profileUid).length, 0)}</b><span>Replies</span></div>
+                  ${isOwnProfile ? `<div><b>${totalLikesReceived}</b><span>Likes received</span></div>` : ""}
+                </div>
                 <div class="prof-side">
                   <div class="account-hero-avatar profile-hero-avatar">${renderAvatar(profName, profPhoto)}</div>
                   ${isOwnProfile ? `<button type="button" class="btn btn-secondary btn-sm profile-edit-button" id="editProfileBtn">Edit profile</button>` : ""}
                 </div>
-              </div>
-              <div class="prof-stats">
-                <div><b>${profilePosts.length}</b><span>Posts</span></div>
-                <button type="button" class="profile-stat-button" data-profile-users="followers"><b>${followers.length}</b><span>Followers</span></button>
-                <button type="button" class="profile-stat-button" data-profile-users="following"><b>${following.length}</b><span>Following</span></button>
-                <div><b>${profileReplies.reduce((sum, post) => sum + post.comments.filter((comment) => comment.authorUid === profileUid).length, 0)}</b><span>Replies</span></div>
-                ${isOwnProfile ? `<div><b>${totalLikesReceived}</b><span>Likes received</span></div>` : ""}
               </div>
             </div><div class="underline-tab-bar profile-tabs" style="--profile-tab-offset:${["posts", "replies", "media", "reposts"].indexOf(state.profileTab) * 25}%" role="tablist">${["posts", "replies", "media", "reposts"].map((tab) => `<button type="button" class="profile-tab ${state.profileTab === tab ? "active" : ""}" role="tab" aria-selected="${state.profileTab === tab}" data-profile-tab="${tab}">${tab.charAt(0).toUpperCase() + tab.slice(1)}</button>`).join("")}</div>` : ""}${messageHtml || activityHtml || settingsHtml || (state.dashTab === "profile" ? `<div class="profile-tab-content">${feedBodyHtml}</div>` : feedBodyHtml)}            </div>
             ${state.dashTab === "feed" && state.feedHasMore
@@ -4533,6 +4529,31 @@
       ${state.dashTab === "feed" && activeCommunity?.members.includes(user.uid) && !activeCommunity.demoPreview ? `<button type="button" class="community-compose-fab" data-compose-community aria-label="Start a thread" title="Start a thread">${icon("addBox")}</button>` : ""}
       ${profileEditorHtml}
     `;
+
+    if (communityComposeResizeHandler) {
+      window.removeEventListener("resize", communityComposeResizeHandler);
+      communityComposeResizeHandler = null;
+    }
+    const communityComposeFab = container.querySelector(".community-compose-fab");
+    const communityFeedColumn = container.querySelector(
+      ".dash-center-shell-home-feed"
+    );
+    if (communityComposeFab && communityFeedColumn) {
+      communityComposeResizeHandler = () => {
+        if (!communityComposeFab.isConnected || !communityFeedColumn.isConnected) return;
+        const bounds = communityFeedColumn.getBoundingClientRect();
+        const rtl = window.getComputedStyle(communityFeedColumn).direction === "rtl";
+        const inlineEnd = rtl
+          ? bounds.left + 16
+          : window.innerWidth - bounds.right + 16;
+        communityComposeFab.style.setProperty(
+          "--community-compose-inline-end",
+          `${Math.max(16, inlineEnd)}px`
+        );
+      };
+      window.addEventListener("resize", communityComposeResizeHandler);
+      communityComposeResizeHandler();
+    }
 
     const renderedMessageList = document.getElementById("messageThreadList");
     if (renderedMessageList) {
@@ -5072,9 +5093,6 @@
         }
       });
     });
-    container.querySelectorAll("[data-sidebar-account]").forEach((button) =>
-      button.addEventListener("click", openAccountDetailsModal)
-    );
     container.querySelectorAll("[data-community-back]").forEach((button) => {
       button.addEventListener("click", () => {
         openCommunity(null);
